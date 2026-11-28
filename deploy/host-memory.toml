@@ -25,12 +25,19 @@
 # [sessions.<profile>]: one notebook session's need on its profile's reference journey (ADR-0050 dec 5;
 #   docs/operations/capacity.md#a-notebook-session): its resident part times the headroom is the guarantee the
 #   notebook pool gives it; it has no size.
-# A heap is a fraction of its service's memory limit, chosen so that at the reference rate it is the heap the
-# measurement ran with; Postgres settings likewise, of timescaledb's limit or of the reserve.
+# A JVM's heap is its measured live set (live_mib: the old generation after a full collection at the end of
+# the reference load, `jcmd <pid> GC.class_histogram`'s total) times heap_headroom, the collector's room, at
+# least min_mib: Spark's memory manager refuses a heap under 1.5 x its 300 MiB reserve (450). Never a
+# fraction of the memory limit: a collector that may grow the heap to its ceiling fills it, and the ceiling
+# becomes the need. measured_heap_mib: the heap the service's resident and cold need were measured with;
+# a guard fails when the derived heap differs, until the need is measured again. A store's memory cap (Redis maxmemory) is a fraction of its memory; Postgres settings
+# likewise, of timescaledb's limit or of the reserve.
 # effective_cache_size is the planner's guess of the cache it reads through: half the reserve, as before.
 
 headroom = 1.10
 margin_mib = 16
+# A JVM heap over its live set: room for the young generation and for garbage between full collections.
+heap_headroom = 2.5
 
 [reference]
 readings_per_second = 500
@@ -96,14 +103,14 @@ POSTGRES_EFFECTIVE_CACHE_SIZE = { of = "reserve", fraction = 0.5 }
 # cold need includes a start's peak: a start touches every page once, and what it does not keep may sit in swap.
 
 [services.zookeeper]
-resident_mib = 32
+resident_mib = 45
 cold_mib = 46
-heap = { kind = "jvm-opts", var = "ZOOKEEPER_HEAP_OPTS", fraction = 1.0, min_mib = 64 }
+heap = { kind = "jvm-opts", var = "ZOOKEEPER_HEAP_OPTS", live_mib = 9, min_mib = 64, measured = 2026-11-28, measured_heap_mib = 64 }
 
 [services.kafka]
-resident_mib = 297
-cold_mib = 309
-heap = { kind = "jvm-opts", var = "KAFKA_HEAP_OPTS", fraction = 0.78, min_mib = 256 }
+resident_mib = 588
+cold_mib = 160
+heap = { kind = "jvm-opts", var = "KAFKA_HEAP_OPTS", live_mib = 151, min_mib = 64, measured = 2026-11-28, measured_heap_mib = 377 }
 
 [services.timescaledb]
 resident_mib = 290
@@ -132,16 +139,16 @@ cold_mib = 353
 probe = "python"
 
 [services.spark-streaming]
-resident_mib = 1362
-cold_mib = 321
+resident_mib = 1082
+cold_mib = 480
 probe = "python"
-heap = { kind = "size", var = "SPARK_STREAMING_DRIVER_MEMORY", fraction = 0.4601, min_mib = 512 }
+heap = { kind = "size", var = "SPARK_STREAMING_DRIVER_MEMORY", live_mib = 181, min_mib = 450, measured = 2026-11-28, measured_heap_mib = 452 }
 
 [services.spark-aggregations]
-resident_mib = 1356
-cold_mib = 385
+resident_mib = 1069
+cold_mib = 463
 probe = "python"
-heap = { kind = "size", var = "SPARK_AGGREGATIONS_DRIVER_MEMORY", fraction = 0.5461, min_mib = 512 }
+heap = { kind = "size", var = "SPARK_AGGREGATIONS_DRIVER_MEMORY", live_mib = 240, min_mib = 450, measured = 2026-11-28, measured_heap_mib = 600 }
 
 [services.api-gateway]
 resident_mib = 194

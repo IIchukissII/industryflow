@@ -188,6 +188,10 @@ def budget(need: dict, host_mib: int, swap_mib: int, driver: str = "systemd", *,
     return out
 
 
+# The heaps of a JVM: its live set, the old generation after a full collection under the reference load.
+JVM_HEAPS = ("jvm-opts", "size")
+
+
 def heaps(need: dict, memory: dict, reserve: int) -> dict:
     """Each heap and Postgres setting, by variable, from its service's memory in MiB (``memory``): on a single
     host its memory limit, on a cluster its request (ADR-0050 dec 7)."""
@@ -196,7 +200,14 @@ def heaps(need: dict, memory: dict, reserve: int) -> dict:
         heap = s.get("heap")
         if heap is None or name not in memory:
             continue
-        mib = max(int(memory[name] * float(heap["fraction"])), int(heap.get("min_mib", 0)))
+        if heap["kind"] in JVM_HEAPS:
+            # A JVM's heap is its measured live set times the collector's headroom, never a fraction of its
+            # memory: a collector that may grow the heap to its ceiling fills it, and the ceiling would
+            # become the need (ADR-0050 dec 8).
+            mib = int(float(heap["live_mib"]) * float(need["heap_headroom"]))
+        else:
+            mib = int(memory[name] * float(heap["fraction"]))
+        mib = max(mib, int(heap.get("min_mib", 0)))
         if heap["kind"] == "jvm-opts":
             out[heap["var"]] = f"-Xms{mib}m -Xmx{mib}m"
         elif heap["kind"] == "size":
