@@ -73,6 +73,23 @@ def test_every_need_is_a_measurement_and_no_size_is_chosen():
     assert not {"tier", "tiers"} & set(NEED)
 
 
+def test_a_jvms_heap_is_its_live_set_and_its_need_was_measured_with_that_heap():
+    """A JVM's heap is its measured live set times the collector's headroom, never a fraction of its memory;
+    and its resident and cold need hold only for the heap they were measured with (``measured_heap_mib``):
+    a heap that changes without a new measurement leaves the limit of the old one."""
+    jvms = {n: s["heap"] for n, s in NEED["services"].items() if s.get("heap", {}).get("kind") in host_memory.JVM_HEAPS}
+    assert jvms, "no JVM heap in the measurement"
+    written = host_memory.budget(NEED, LARGE_HOST_MIB, LARGE_SWAP_MIB)
+    for name, heap in jvms.items():
+        assert "fraction" not in heap and int(heap["live_mib"]) > 0, name
+        assert isinstance(heap["measured"], datetime.date), name
+        value = written[heap["var"]]
+        derived = int(re.search(r"(\d+)m$", value).group(1))
+        assert derived == int(heap["measured_heap_mib"]), (
+            f"{name}: the heap is {derived} MiB, its need was measured with {heap['measured_heap_mib']} MiB; "
+            "measure the need again (docs/operations/capacity.md#memory)")
+
+
 def test_the_need_was_held_by_the_host_it_was_measured_on():
     """A measurement is of a host that ran it: the services' resident need fits that host's memory."""
     resident = sum(int(s["resident_mib"]) for s in NEED["services"].values())
