@@ -79,9 +79,9 @@ when a window uses it.
 
 A service's need is its peak over the rest, the reference rate and the journeys, so the journeys decide
 it: 6 072 MiB resident and 3 220 MiB cold over every service at 250/s, 6 077 and 3 219 at 500/s, the
-reference rate. The platform's budget, with the headroom, the margins, the probes and the reserve, is
-7 824 MiB of memory; with one authoring session's guarantee, more than the 8 GB node has, its floor
-(ADR-0050 dec 6). Every service's resident and cold need, the sessions, the reserve and the probe are
+reference rate. The platform's budget, with the headroom, the margins, the probes and the reserve, was
+7 824 MiB of memory at that measurement ([the JVMs' heaps](#the-jvms-heaps) for the current one); with one
+authoring session's guarantee, more than the 8 GB node has, its floor (ADR-0050 dec 6). Every service's resident and cold need, the sessions, the reserve and the probe are
 recorded in `deploy/host-memory.toml`, each with its measurement; this page holds how they are measured.
 
 | Part | Counted from cgroup v2 | Must sit in |
@@ -103,6 +103,34 @@ as the one-shot job beside the platform.
 A healthcheck that runs Python starts an interpreter in the container every interval, too short for the
 sampler: it is measured on its own, as `docker exec <container> python -c "import resource, urllib.request;
 print(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024)"` (MiB).
+
+### The JVMs' heaps
+
+A JVM's heap is its live set times the collector's headroom (`deploy/host-memory.toml`, `heap_headroom`),
+at least the software's floor; its resident and cold need hold for that heap only (`measured_heap_mib`).
+The live set is the total of `jcmd <pid> GC.class_histogram` (a full collection first) at the end of the
+reference load. Re-measured 2026-11-28 on the 8 GB node by the steps below, the other services keeping
+their 2026-11-26 need; the two Spark images with two malloc arenas (`MALLOC_ARENA_MAX`), which hold the
+measurement writer about 230 MiB and the aggregations about 70 MiB smaller at the same rate and latency.
+
+| Service | Live set | Heap | Resident | Cold |
+|---|---|---|---|---|
+| zookeeper | 9 MiB | 64 MiB (floor) | 45 MiB | 46 MiB |
+| kafka | 151 MiB | 377 MiB | 588 MiB | 160 MiB |
+| spark-streaming | 181 MiB | 452 MiB | 1 082 MiB | 480 MiB |
+| spark-aggregations | 240 MiB | 600 MiB (Spark's floor: 450) | 1 069 MiB | 463 MiB |
+
+| Window | Load | Device p95 | Errors |
+|---|---|---|---|
+| Rest | none | | |
+| 500/s | 370 s | about 7 s, about 410/s achieved | 0 |
+| Journeys | `scripts/box-e2e.sh`, 250/s beside them: 38 passed, 2 refused readings by an override above the capacity (ADR-0049 dec 14) and passed again without it | 30 ms | 0 beyond the tenant's own cap |
+
+The four services' resident need falls 263 MiB (Spark −567, Kafka +291, ZooKeeper +13): the platform's
+budget is 7 549 MiB of memory (5 814 MiB resident, 3 307 MiB cold, with the headroom, the margins, the
+probes and the reserve), with one authoring session's guarantee still 411 MiB more than the 8 GB node has. Spark's resident
+need beyond its heap is its classes (metaspace about 210 MiB), compiled code and threads; both Spark jobs
+run G1, which grows the heap to its ceiling.
 
 ### Measure the need
 
@@ -147,7 +175,7 @@ the session may hold, not toward what it keeps in memory.
 | Option | Effect |
 |---|---|
 | More cores on the host | Raises the CPU ceiling; the ingest path and Spark scale with cores |
-| More memory | The platform needs 7 824 MiB of memory; what a host has beyond it is the notebook pool ([memory](#memory)), which a session needs 627 MiB of (authoring) or 72 (analytics) to start: a 9 GB host about 1.4 GB, a 12 GB host about 4.4 GB. A session may grow into the whole pool, so a larger host gives the sessions more room and room for more of them. With enough swap, the platform's own need does not grow with the host |
+| More memory | The platform needs 7 549 MiB of memory; what a host has beyond it is the notebook pool ([memory](#memory)), which a session needs 627 MiB of (authoring) or 72 (analytics) to start: a 9 GB host about 1.7 GB, a 12 GB host about 4.7 GB. A session may grow into the whole pool, so a larger host gives the sessions more room and room for more of them. With enough swap, the platform's own need does not grow with the host |
 | Kubernetes (ADR-0009) | Ingestion, edge and Spark scale out (ADR-0009) |
 
 ## Reproduce

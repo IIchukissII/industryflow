@@ -74,9 +74,9 @@ def test_every_need_is_a_measurement_and_no_size_is_chosen():
 
 
 def test_a_jvms_heap_is_its_live_set_and_its_need_was_measured_with_that_heap():
-    """A JVM's heap is its measured live set times the collector's headroom, never a fraction of its memory;
-    and its resident and cold need hold only for the heap they were measured with (``measured_heap_mib``):
-    a heap that changes without a new measurement leaves the limit of the old one."""
+    """ADR-0050 dec 8: a JVM's heap is its measured live set times the collector's headroom, never a
+    fraction of its memory; and its resident and cold need hold only for the heap they were measured with
+    (``measured_heap_mib``): a heap that changes without a new measurement leaves the limit of the old one."""
     jvms = {n: s["heap"] for n, s in NEED["services"].items() if s.get("heap", {}).get("kind") in host_memory.JVM_HEAPS}
     assert jvms, "no JVM heap in the measurement"
     written = host_memory.budget(NEED, LARGE_HOST_MIB, LARGE_SWAP_MIB, processors=CPUS)
@@ -87,7 +87,7 @@ def test_a_jvms_heap_is_its_live_set_and_its_need_was_measured_with_that_heap():
         derived = int(re.search(r"(\d+)m$", value).group(1))
         assert derived == int(heap["measured_heap_mib"]), (
             f"{name}: the heap is {derived} MiB, its need was measured with {heap['measured_heap_mib']} MiB; "
-            "measure the need again (docs/operations/capacity.md#memory)")
+            "measure the need again (docs/operations/capacity.md#the-jvms-heaps)")
 
 
 def test_the_need_was_held_by_the_host_it_was_measured_on():

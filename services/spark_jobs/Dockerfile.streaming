@@ -97,7 +97,7 @@ WORKDIR /app
 # glibc gives a process with many threads up to eight malloc arenas per core, and the JVM's native
 # allocations spread over them: measured at 500 readings/s on the reference host, two arenas hold the job
 # ~230 MiB (measurement writer) and ~70 MiB (aggregations) smaller, at the same rate and latency
-# (docs/operations/capacity.md#memory, ADR-0050 dec 1).
+# (docs/operations/capacity.md#the-jvms-heaps, ADR-0050 dec 1).
 ENV MALLOC_ARENA_MAX=2
 
 # Health: the job has compute (driver UI: an application with an active executor, or local mode),

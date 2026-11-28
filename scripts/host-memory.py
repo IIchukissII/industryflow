@@ -203,7 +203,7 @@ def heaps(need: dict, memory: dict, reserve: int) -> dict:
         if heap["kind"] in JVM_HEAPS:
             # A JVM's heap is its measured live set times the collector's headroom, never a fraction of its
             # memory: a collector that may grow the heap to its ceiling fills it, and the ceiling would
-            # become the need (ADR-0050 dec 1).
+            # become the need (ADR-0050 dec 8).
             mib = int(float(heap["live_mib"]) * float(need["heap_headroom"]))
         else:
             mib = int(memory[name] * float(heap["fraction"]))
