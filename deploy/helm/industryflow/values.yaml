@@ -988,7 +988,7 @@ measuredResources:
     api-gateway: { requests: { memory: 213Mi }, limits: { memory: 400Mi } }
     frontend: { requests: { memory: 23Mi }, limits: { memory: 27Mi } }
     ingestion-service: { requests: { memory: 134Mi }, limits: { memory: 252Mi } }
-    kafka: { requests: { memory: 326Mi }, limits: { memory: 666Mi } }
+    kafka: { requests: { memory: 646Mi }, limits: { memory: 822Mi } }
     kafka-exporter: { requests: { memory: 33Mi }, limits: { memory: 33Mi } }
     minio: { requests: { memory: 387Mi }, limits: { memory: 407Mi } }
     ml-service-api: { requests: { memory: 609Mi }, limits: { memory: 1233Mi } }
@@ -1003,17 +1003,17 @@ measuredResources:
     quota-redis: { requests: { memory: 18Mi }, limits: { memory: 20Mi } }
     redis: { requests: { memory: 20Mi }, limits: { memory: 21Mi } }
     redis-exporter: { requests: { memory: 29Mi }, limits: { memory: 31Mi } }
-    spark-aggregations: { requests: { memory: 1510Mi }, limits: { memory: 1934Mi } }
-    spark-streaming: { requests: { memory: 1517Mi }, limits: { memory: 1870Mi } }
+    spark-aggregations: { requests: { memory: 1194Mi }, limits: { memory: 1704Mi } }
+    spark-streaming: { requests: { memory: 1209Mi }, limits: { memory: 1737Mi } }
     timescaledb: { requests: { memory: 319Mi }, limits: { memory: 371Mi } }
-    zookeeper: { requests: { memory: 48Mi }, limits: { memory: 98Mi } }
+    zookeeper: { requests: { memory: 61Mi }, limits: { memory: 111Mi } }
   heaps:
     ZOOKEEPER_HEAP_OPTS: "-Xms64m -Xmx64m"
-    KAFKA_HEAP_OPTS: "-Xms256m -Xmx256m"
+    KAFKA_HEAP_OPTS: "-Xms377m -Xmx377m"
     REDIS_MAXMEMORY: "10mb"
     QUOTA_REDIS_MAXMEMORY: "9mb"
-    SPARK_STREAMING_DRIVER_MEMORY: "697m"
-    SPARK_AGGREGATIONS_DRIVER_MEMORY: "824m"
+    SPARK_STREAMING_DRIVER_MEMORY: "452m"
+    SPARK_AGGREGATIONS_DRIVER_MEMORY: "600m"
     POSTGRES_SHARED_BUFFERS: "105MB"
     POSTGRES_MAINTENANCE_WORK_MEM: "35MB"
     POSTGRES_EFFECTIVE_CACHE_SIZE: "379MB"

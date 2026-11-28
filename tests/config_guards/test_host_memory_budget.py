@@ -79,7 +79,7 @@ def test_a_jvms_heap_is_its_live_set_and_its_need_was_measured_with_that_heap():
     a heap that changes without a new measurement leaves the limit of the old one."""
     jvms = {n: s["heap"] for n, s in NEED["services"].items() if s.get("heap", {}).get("kind") in host_memory.JVM_HEAPS}
     assert jvms, "no JVM heap in the measurement"
-    written = host_memory.budget(NEED, LARGE_HOST_MIB, LARGE_SWAP_MIB)
+    written = host_memory.budget(NEED, LARGE_HOST_MIB, LARGE_SWAP_MIB, processors=CPUS)
     for name, heap in jvms.items():
         assert "fraction" not in heap and int(heap["live_mib"]) > 0, name
         assert isinstance(heap["measured"], datetime.date), name
