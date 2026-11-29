@@ -39,6 +39,8 @@
 #   It runs as many processes as the larger, the first scaled to the deployment's ingest capacity, fills
 #   with the headroom, at least one; var carries the count. measured_processes: the count its need was
 #   measured with; a guard fails when the derived count differs, until the need is measured again.
+# profile: the Compose profile a service runs under, as docker-compose.yml names it; it holds the host's
+#   memory only where COMPOSE_PROFILES names the profile.
 # effective_cache_size is the planner's guess of the cache it reads through: half the reserve, as before.
 
 headroom = 1.10
@@ -217,22 +219,27 @@ measured_processes = 1
 measured = 2026-11-29
 
 [services.notebook-hub]
+profile = "notebooks"
 resident_mib = 207
 cold_mib = 215
 
 [services.notebook-sql-proxy]
+profile = "notebooks"
 resident_mib = 16
 cold_mib = 24
 
 [services.notebook-tracking-gateway]
+profile = "notebooks"
 resident_mib = 35
 cold_mib = 99
 
 [services.notebook-cold-broker]
+profile = "notebooks"
 resident_mib = 2
 cold_mib = 118
 
 [services.notebook-sso]
+profile = "notebooks"
 resident_mib = 0
 cold_mib = 4
 
@@ -245,6 +252,7 @@ resident_mib = 36
 cold_mib = 11
 
 [services.ops-agent]
+profile = "ops-agent"
 resident_mib = 95
 cold_mib = 159
 probe = "python"

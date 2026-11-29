@@ -8,7 +8,7 @@ Compose service's memory and swap limits, heaps and process counts, the notebook
 guarantee, and the capacities the tenants' caps are shares of (ADR-0050 dec 4, ADR-0049 dec 14), derived
 from the platform's measured need and the host's memory, swap and processors.
 
-    scripts/host-memory.py [--env .env] [--mem-total-mb N] [--swap-total-mb N] [--cpus N] [--print]
+    scripts/host-memory.py [--env .env] [--mem-total-mb N] [--swap-total-mb N] [--cpus N] [--print | --profiles]
 
 A service's memory follows its software and its load, not the host, so deploy/host-memory.toml holds each
 service's measured need at the reference rate, in two parts: resident, the pages it keeps in use, which
@@ -22,6 +22,12 @@ The notebook sessions run in one cgroup whose limits are the pool and its swap (
 a session may grow into the whole pool, and the pool guarantees each its profile's measured resident part
 times the headroom. The cgroup is a systemd slice where Docker's cgroup driver is systemd, else a cgroupfs
 path; the hub sets its limits before each of its starts (services/notebook_hub/pool.py).
+
+The services that run are those Compose runs: every service without a profile, and those of the profiles
+COMPOSE_PROFILES names, from the environment or else the env file, as Compose reads it. A service of
+another profile holds no memory of the host; its variables are written all the same, since Compose reads
+every service's. A profile no measured long-running service has, a job's among them (`docker compose
+--profile <job> run`), is refused: `up` would start the job with every deploy.
 
 A service that runs its work in processes runs as many as its measured processor time at that capacity
 fills, at least one (ADR-0050 dec 9).
@@ -44,6 +50,7 @@ from __future__ import annotations
 
 import argparse
 import math
+import os
 import pathlib
 import re
 import subprocess
@@ -119,6 +126,30 @@ def _held(need: dict, mib: float) -> float:
     return max(mib * float(need["headroom"]), mib + int(need["margin_mib"]))
 
 
+def running(need: dict, profiles: set[str] | None) -> dict:
+    """``need`` with only the services that run: each without a profile, and each of the ``profiles``;
+    None runs every one. ``ValueError`` for a profile no measured service has."""
+    if profiles is None:
+        return need
+    known = {s["profile"] for s in need["services"].values() if "profile" in s}
+    if profiles - known:
+        raise ValueError(f"COMPOSE_PROFILES names {', '.join(sorted(profiles - known))}, which no long-running "
+                         f"service has (the running parts: {', '.join(sorted(known))}); a job runs with "
+                         f"`docker compose --profile <job> run`, never with `up`")
+    services = {n: s for n, s in need["services"].items() if s.get("profile", "") in profiles | {""}}
+    return {**need, "services": services}
+
+
+def compose_profiles(env: pathlib.Path) -> set[str]:
+    """The profiles Compose runs: COMPOSE_PROFILES from the environment, else from the env file."""
+    raw = os.environ.get("COMPOSE_PROFILES")
+    if raw is None:
+        text = env.read_text() if env.exists() else ""
+        found = re.findall(r"^COMPOSE_PROFILES=(.*)$", text, flags=re.M)
+        raw = found[-1].strip().strip("'\"") if found else ""
+    return {p.strip() for p in raw.split(",") if p.strip()}
+
+
 def platform_limits(need: dict, swap_mib: int | None = None) -> dict:
     """Each service's ``(memory, memory and swap)`` limits in MiB: its measured resident and cold need,
     times the headroom. With ``swap_mib`` smaller than the cold parts, the cold pages that do not fit the swap
@@ -176,27 +207,30 @@ def processes(need: dict, capacity: int) -> dict:
     return out
 
 
-def budget(need: dict, host_mib: int, swap_mib: int, driver: str = "systemd", *, processors: int) -> dict:
-    """Every variable of the budget, by name. ``ValueError`` when the platform and one authoring session do
-    not fit the host."""
-    limits = platform_limits(need, swap_mib)
+def budget(need: dict, host_mib: int, swap_mib: int, driver: str = "systemd", *, processors: int,
+           profiles: set[str] | None = None) -> dict:
+    """Every variable of the budget, by name, with the services of ``profiles`` running (None: every one).
+    ``ValueError`` when the platform and one authoring session do not fit the host."""
+    limits = platform_limits(running(need, profiles), swap_mib)
     reserve = reserve_mib(need)
     resident = sum(mem for mem, _ in limits.values())
     least = guarantees(need)
     pool = host_mib - resident - reserve
     if pool < least["authoring"]:
         # More swap helps only while some cold part sits in memory.
-        cold = sum(both - mem for mem, both in platform_limits(need).values())
+        cold = sum(both - mem for mem, both in platform_limits(running(need, profiles)).values())
         held = min(least['authoring'] - pool, cold - swap_mib)
         swap = f" (more swap would hold up to {held} MiB of it, cold pages)" if swap_mib < cold else ""
         raise ValueError(f"the platform keeps {resident} MiB in memory (with {swap_mib} MiB of swap), the reserve is "
                          f"{reserve} MiB and one notebook session needs {least['authoring']} MiB; this host has "
                          f"{host_mib} MiB: it lacks {least['authoring'] - pool} MiB of memory{swap}")
     out = {}
-    for name, (mem, both) in limits.items():
+    # A service that does not run holds nothing of the host; Compose reads its variables all the same.
+    every = {**platform_limits(need, swap_mib), **limits}
+    for name, (mem, both) in every.items():
         out[limit_var(name)] = f"{mem}m"
         out[swap_limit_var(name)] = f"{both}m"
-    out.update(heaps(need, {name: mem for name, (mem, _) in limits.items()}, reserve))
+    out.update(heaps(need, {name: mem for name, (mem, _) in every.items()}, reserve))
     out["NOTEBOOK_MEMORY_SHARE_MIB"] = str(pool)
     out["NOTEBOOK_SWAP_SHARE_MIB"] = str(max(0, swap_mib - sum(both - mem for mem, both in limits.values())))
     for profile, mib in least.items():
@@ -321,6 +355,8 @@ def main() -> int:
     p.add_argument("--cgroup-driver", choices=("systemd", "cgroupfs"))
     p.add_argument("--print", action="store_true", help="print the budget, write nothing")
     p.add_argument("--helm", action="store_true", help="write the chart's measuredResources block instead")
+    p.add_argument("--profiles", action="store_true",
+                   help="print the running profiles COMPOSE_PROFILES names, one per line, and write nothing")
     a = p.parse_args()
     need = tomllib.loads(NEED.read_text())
     if a.helm:
@@ -328,12 +364,21 @@ def main() -> int:
         print(f"host-memory: measuredResources for {len(need['chart']['services'])} services in {CHART_VALUES}")
         return 0
     env = pathlib.Path(a.env)
+    if a.profiles:
+        try:
+            profiles = compose_profiles(env)
+            running(need, profiles)
+        except ValueError as e:
+            print(f"host-memory: {e}", file=sys.stderr)
+            return 2
+        print("\n".join(sorted(profiles)))
+        return 0
     host = a.mem_total_mb or mem_total_mib()
     swap = a.swap_total_mb if a.swap_total_mb is not None else swap_total_mib()
     processors = a.cpus or cpus()
     driver = a.cgroup_driver or cgroup_driver()
     try:
-        values = budget(need, host, swap, driver, processors=processors)
+        values = budget(need, host, swap, driver, processors=processors, profiles=compose_profiles(env))
         if a.print:
             print("\n".join(f"{k}={v}" for k, v in values.items()))
         else:

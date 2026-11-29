@@ -17,11 +17,11 @@
 # (default 20) free on Docker's disk it prunes all build cache and dangling images, and refuses if
 # that is still not enough, before the checkout moves.
 #
-# The infrastructure agent (profile ops-agent) is built and run when the environment enables it, i.e.
-# `.env` sets OPS_AGENT_WEBHOOK_SECRET. A single-file mount keeps the file the checkout replaced until
-# its container is recreated, so every running service that mounts a file the deploy changed is
-# recreated (scripts/compose_file_mounts.py); the monitoring stack is recreated last whatever changed,
-# since it also reads directories of rules and dashboards.
+# The optional running parts (the notebook hub, the infrastructure agent) are built and run when
+# COMPOSE_PROFILES names their profiles (.env.example). A single-file mount keeps the file the
+# checkout replaced until its container is recreated, so every running service that mounts a file the
+# deploy changed is recreated (scripts/compose_file_mounts.py); the monitoring stack is recreated last
+# whatever changed, since it also reads directories of rules and dashboards.
 #
 # A failure never leaves the stream engines stopped: they are started again on any exit.
 set -euo pipefail
@@ -36,12 +36,6 @@ restore_spark() {
 trap restore_spark EXIT
 cd "$(dirname "$0")/.."
 ref="${1:-origin/main}"
-PROFILES=(--profile notebooks --profile tenant-delete --profile backup --profile cold-export --profile tenant-usage)
-UP_PROFILES=(--profile notebooks)
-if grep -qE '^OPS_AGENT_WEBHOOK_SECRET=.+' .env 2>/dev/null; then
-    PROFILES+=(--profile ops-agent)
-    UP_PROFILES+=(--profile ops-agent)
-fi
 min_free="${BOX_MIN_FREE_GB:-20}"
 
 free_gb() { df -BG --output=avail "$(docker info -f '{{.DockerRootDir}}')" | tail -1 | tr -dc '0-9'; }
@@ -73,6 +67,19 @@ if [ "${BOX_DEPLOY_SHA:-}" != "$sha" ]; then
     BOX_DEPLOY_SHA="$sha" exec scripts/box-deploy.sh "$sha"
 fi
 git log --oneline -1
+echo "== running parts"
+# The deployment's own: COMPOSE_PROFILES, from the environment or else .env, as Compose reads it, and
+# refused when it names a profile no long-running service has (a job's). The jobs' images are built
+# whatever runs: the upgrade takes its own backup, and cron runs the others.
+# A refusal stops the deploy: an assignment carries the script's exit status, a process
+# substitution would not.
+named="$(python3 scripts/host-memory.py --profiles)"
+running=()
+[ -z "$named" ] || mapfile -t running <<< "$named"
+UP_PROFILES=()
+for p in "${running[@]}"; do UP_PROFILES+=(--profile "$p"); done
+PROFILES=(--profile tenant-delete --profile backup --profile cold-export --profile tenant-usage "${UP_PROFILES[@]}")
+echo "${running[*]:-none}"
 echo "== memory budget"
 # Every limit and heap, and the notebook share, derived from this host (ADR-0050).
 python3 scripts/host-memory.py

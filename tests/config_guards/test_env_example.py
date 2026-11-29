@@ -19,11 +19,14 @@ COMPOSE = (ROOT / "docker-compose.yml").read_text()
 SEED = (ROOT / "scripts" / "seed_users.py").read_text()
 SCRIPT_READ = re.compile(r"^ADMIN_USER_\d+_(%s)$" % "|".join(sorted(set(re.findall(r"ADMIN_USER_\{i\}_(\w+)", SEED)))))
 
+# Compose's own variables: the CLI reads them from .env, never through the file's interpolation.
+COMPOSE_READ = {"COMPOSE_PROFILES"}
+
 
 def test_every_variable_is_read_by_compose_or_a_named_script():
     keys = re.findall(r"^([A-Z0-9_]+)=", ENV, re.M)
     interpolated = set(re.findall(r"\$\{(\w+)", COMPOSE))
-    dead = [k for k in keys if k not in interpolated and not SCRIPT_READ.match(k)]
+    dead = [k for k in keys if k not in interpolated and k not in COMPOSE_READ and not SCRIPT_READ.match(k)]
     assert not dead, f".env.example variables nothing reads: {dead}"
     assert "ADMIN_USER_{i}_" in SEED
 

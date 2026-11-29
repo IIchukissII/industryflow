@@ -16,7 +16,9 @@ from __future__ import annotations
 import copy
 import datetime
 import importlib.util
+import os
 import re
+import subprocess
 import tomllib
 
 import pytest
@@ -66,7 +68,7 @@ def test_every_need_is_a_measurement_and_no_size_is_chosen():
     assert int(ref["readings_per_second"]) > 0 and int(ref["host_mib"]) > 0
     assert isinstance(ref["measured"], datetime.date)
     for name, s in NEED["services"].items():
-        assert set(s) <= {"resident_mib", "cold_mib", "probe", "heap", "processes"}, name
+        assert set(s) <= {"resident_mib", "cold_mib", "probe", "heap", "processes", "profile"}, name
         assert int(s["resident_mib"]) >= 0 and int(s["cold_mib"]) >= 0, name
     for name, s in NEED["sessions"].items():
         assert set(s) == {"resident_mib", "cold_mib", "measured"}, name
@@ -305,3 +307,64 @@ def test_the_environment_template_sets_no_budget_variable():
     written = set(host_memory.budget(NEED, LARGE_HOST_MIB, LARGE_SWAP_MIB, processors=CPUS))
     set_there = {line.split("=", 1)[0] for line in ENV_EXAMPLE.splitlines() if re.match(r"^[A-Z0-9_]+=", line)}
     assert not written & set_there, f".env.example sets budget variables: {sorted(written & set_there)}"
+
+
+def test_each_measured_service_names_the_profile_compose_runs_it_under():
+    """A service's profile decides whether it holds the host's memory: the budget's and compose's agree."""
+    for name, s in NEED["services"].items():
+        assert COMPOSE[name].get("profiles", []) == ([s["profile"]] if "profile" in s else []), name
+
+
+def test_a_part_the_deployment_does_not_run_gives_the_pool_its_memory():
+    """Only what runs holds the host: a profile left out of COMPOSE_PROFILES leaves its services' memory to
+    the notebook pool, and its variables are still written, since Compose reads every service's."""
+    every = {s["profile"] for s in NEED["services"].values() if "profile" in s}
+    assert every == {"notebooks", "ops-agent"}
+    full = host_memory.budget(NEED, LARGE_HOST_MIB, LARGE_SWAP_MIB, processors=CPUS, profiles=every)
+    assert full == host_memory.budget(NEED, LARGE_HOST_MIB, LARGE_SWAP_MIB, processors=CPUS)
+    core = host_memory.budget(NEED, LARGE_HOST_MIB, LARGE_SWAP_MIB, processors=CPUS, profiles={"notebooks"})
+    agent = host_memory.limit_var("ops-agent")
+    assert core.keys() == full.keys() and core[agent] == full[agent]
+    gained = int(core["NOTEBOOK_MEMORY_SHARE_MIB"]) - int(full["NOTEBOOK_MEMORY_SHARE_MIB"])
+    assert gained == int(full[agent].rstrip("m"))
+
+
+def test_a_job_profile_is_refused_as_a_running_part():
+    """`up` starts every service of a listed profile: a job's would run with every deploy."""
+    with pytest.raises(ValueError, match="backup"):
+        host_memory.budget(NEED, LARGE_HOST_MIB, LARGE_SWAP_MIB, processors=CPUS, profiles={"notebooks", "backup"})
+
+
+def test_compose_profiles_come_from_the_environment_before_the_env_file(tmp_path, monkeypatch):
+    env = tmp_path / ".env"
+    env.write_text('X=1\nCOMPOSE_PROFILES="notebooks, ops-agent"\n')
+    monkeypatch.delenv("COMPOSE_PROFILES", raising=False)
+    assert host_memory.compose_profiles(env) == {"notebooks", "ops-agent"}
+    monkeypatch.setenv("COMPOSE_PROFILES", "")
+    assert host_memory.compose_profiles(env) == set()
+    assert host_memory.compose_profiles(tmp_path / "missing") == set()
+
+
+def _deploy_profiles(value: str) -> subprocess.CompletedProcess:
+    """box-deploy's own block that resolves the running parts, run with COMPOSE_PROFILES set."""
+    deploy = (ROOT / "scripts" / "box-deploy.sh").read_text()
+    block = deploy[deploy.index('echo "== running parts"'):deploy.index('echo "== memory budget"')]
+    script = "set -euo pipefail\n" + block + 'printf "%s\\n" "${UP_PROFILES[*]:-}" "${PROFILES[*]}"\n'
+    env = {**os.environ, "COMPOSE_PROFILES": value}
+    return subprocess.run(["bash", "-c", script], cwd=ROOT, env=env, capture_output=True, text=True)
+
+
+def test_the_deployment_names_its_running_parts_and_the_deploy_runs_them():
+    """The template runs nothing optional; box-deploy brings up what COMPOSE_PROFILES names, builds every
+    job's image whatever runs, and stops on a profile no long-running service has."""
+    assert re.search(r"^COMPOSE_PROFILES=$", ENV_EXAMPLE, re.M)
+    jobs = "--profile tenant-delete --profile backup --profile cold-export --profile tenant-usage"
+    both = _deploy_profiles("notebooks, ops-agent")
+    assert both.returncode == 0, both.stderr
+    assert both.stdout.splitlines()[-2:] == ["--profile notebooks --profile ops-agent",
+                                             f"{jobs} --profile notebooks --profile ops-agent"]
+    none = _deploy_profiles("")
+    assert none.returncode == 0, none.stderr
+    assert none.stdout.splitlines()[-2:] == ["", jobs]
+    job = _deploy_profiles("notebooks,backup")
+    assert job.returncode != 0 and "backup" in job.stderr

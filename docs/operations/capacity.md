@@ -157,7 +157,7 @@ Three runs at least, each from a start; each part's highest over the runs is the
 
 | Step | Command |
 |---|---|
-| Loose limits (keeps the heaps and the processes) | `python3 scripts/host-memory.py`, then in the block set every `*_MEM_LIMIT` to `4096m`, every `*_MEMSWAP_LIMIT` to `8192m` (a memory-and-swap limit equal to the memory limit allows no swap: the cold pages stay in memory and the host thrashes) and `NOTEBOOK_MEMORY_SHARE_MIB` to one that admits the journeys' sessions; `docker compose` with every profile the host runs (`--profile notebooks --profile ops-agent`) `up -d`; check each container's `HostConfig.Memory` and `HostConfig.MemorySwap` |
+| Loose limits (keeps the heaps and the processes) | `python3 scripts/host-memory.py`, then in the block set every `*_MEM_LIMIT` to `4096m`, every `*_MEMSWAP_LIMIT` to `8192m` (a memory-and-swap limit equal to the memory limit allows no swap: the cold pages stay in memory and the host thrashes) and `NOTEBOOK_MEMORY_SHARE_MIB` to one that admits the journeys' sessions; `docker compose up -d` with every running part in `COMPOSE_PROFILES` (`notebooks,ops-agent`); check each container's `HostConfig.Memory` and `HostConfig.MemorySwap` |
 | Start | a sampler at 1 s (`bash tests/performance/sample_memory.sh <log> 1 &`), then `up -d --force-recreate` of every long-running service; 5 min |
 | Start the sampler (Docker host) | `bash tests/performance/sample_memory.sh /tmp/memory.log &` |
 | Reclaim | as root, for every container: `echo 8G > /sys/fs/cgroup/system.slice/docker-<id>.scope/memory.reclaim` (an I/O error means it reclaimed less than asked); the windows start after it |
