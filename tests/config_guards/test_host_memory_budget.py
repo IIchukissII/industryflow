@@ -16,7 +16,9 @@ from __future__ import annotations
 import copy
 import datetime
 import importlib.util
+import os
 import re
+import subprocess
 import tomllib
 
 import pytest
@@ -343,10 +345,26 @@ def test_compose_profiles_come_from_the_environment_before_the_env_file(tmp_path
     assert host_memory.compose_profiles(tmp_path / "missing") == set()
 
 
-def test_the_deployment_names_its_running_parts_and_no_script_fixes_them():
-    """The template names the variable and runs nothing optional; box-deploy brings up what it names."""
-    assert re.search(r"^COMPOSE_PROFILES=$", ENV_EXAMPLE, re.M)
+def _deploy_profiles(value: str) -> subprocess.CompletedProcess:
+    """box-deploy's own block that resolves the running parts, run with COMPOSE_PROFILES set."""
     deploy = (ROOT / "scripts" / "box-deploy.sh").read_text()
-    for profile in ("notebooks", "ops-agent"):
-        assert f"--profile {profile}" not in deploy, f"box-deploy fixes {profile}"
-    assert "COMPOSE_PROFILES" in deploy
+    block = deploy[deploy.index('echo "== running parts"'):deploy.index('echo "== memory budget"')]
+    script = "set -euo pipefail\n" + block + 'printf "%s\\n" "${UP_PROFILES[*]:-}" "${PROFILES[*]}"\n'
+    env = {**os.environ, "COMPOSE_PROFILES": value}
+    return subprocess.run(["bash", "-c", script], cwd=ROOT, env=env, capture_output=True, text=True)
+
+
+def test_the_deployment_names_its_running_parts_and_the_deploy_runs_them():
+    """The template runs nothing optional; box-deploy brings up what COMPOSE_PROFILES names, builds every
+    job's image whatever runs, and stops on a profile no long-running service has."""
+    assert re.search(r"^COMPOSE_PROFILES=$", ENV_EXAMPLE, re.M)
+    jobs = "--profile tenant-delete --profile backup --profile cold-export --profile tenant-usage"
+    both = _deploy_profiles("notebooks, ops-agent")
+    assert both.returncode == 0, both.stderr
+    assert both.stdout.splitlines()[-2:] == ["--profile notebooks --profile ops-agent",
+                                             f"{jobs} --profile notebooks --profile ops-agent"]
+    none = _deploy_profiles("")
+    assert none.returncode == 0, none.stderr
+    assert none.stdout.splitlines()[-2:] == ["", jobs]
+    job = _deploy_profiles("notebooks,backup")
+    assert job.returncode != 0 and "backup" in job.stderr

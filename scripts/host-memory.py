@@ -8,7 +8,7 @@ Compose service's memory and swap limits, heaps and process counts, the notebook
 guarantee, and the capacities the tenants' caps are shares of (ADR-0050 dec 4, ADR-0049 dec 14), derived
 from the platform's measured need and the host's memory, swap and processors.
 
-    scripts/host-memory.py [--env .env] [--mem-total-mb N] [--swap-total-mb N] [--cpus N] [--print]
+    scripts/host-memory.py [--env .env] [--mem-total-mb N] [--swap-total-mb N] [--cpus N] [--print | --profiles]
 
 A service's memory follows its software and its load, not the host, so deploy/host-memory.toml holds each
 service's measured need at the reference rate, in two parts: resident, the pages it keeps in use, which
@@ -355,6 +355,8 @@ def main() -> int:
     p.add_argument("--cgroup-driver", choices=("systemd", "cgroupfs"))
     p.add_argument("--print", action="store_true", help="print the budget, write nothing")
     p.add_argument("--helm", action="store_true", help="write the chart's measuredResources block instead")
+    p.add_argument("--profiles", action="store_true",
+                   help="print the running profiles COMPOSE_PROFILES names, one per line, and write nothing")
     a = p.parse_args()
     need = tomllib.loads(NEED.read_text())
     if a.helm:
@@ -362,6 +364,15 @@ def main() -> int:
         print(f"host-memory: measuredResources for {len(need['chart']['services'])} services in {CHART_VALUES}")
         return 0
     env = pathlib.Path(a.env)
+    if a.profiles:
+        try:
+            profiles = compose_profiles(env)
+            running(need, profiles)
+        except ValueError as e:
+            print(f"host-memory: {e}", file=sys.stderr)
+            return 2
+        print("\n".join(sorted(profiles)))
+        return 0
     host = a.mem_total_mb or mem_total_mib()
     swap = a.swap_total_mb if a.swap_total_mb is not None else swap_total_mib()
     processors = a.cpus or cpus()

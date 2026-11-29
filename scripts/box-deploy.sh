@@ -36,18 +36,6 @@ restore_spark() {
 trap restore_spark EXIT
 cd "$(dirname "$0")/.."
 ref="${1:-origin/main}"
-# The running parts are the deployment's: COMPOSE_PROFILES, from the environment or else .env, as
-# Compose reads it (scripts/host-memory.py refuses a profile no long-running service has). The jobs'
-# images are built whatever runs: the upgrade takes its own backup, and cron runs the others.
-if [ -z "${COMPOSE_PROFILES+set}" ]; then
-    COMPOSE_PROFILES="$(sed -n 's/^COMPOSE_PROFILES=//p' .env 2>/dev/null | tail -1 | tr -d "\"'")"
-fi
-UP_PROFILES=()
-IFS=, read -ra running <<< "$COMPOSE_PROFILES"
-for p in "${running[@]}"; do
-    p="${p// /}"; [ -n "$p" ] && UP_PROFILES+=(--profile "$p")
-done
-PROFILES=(--profile tenant-delete --profile backup --profile cold-export --profile tenant-usage "${UP_PROFILES[@]}")
 min_free="${BOX_MIN_FREE_GB:-20}"
 
 free_gb() { df -BG --output=avail "$(docker info -f '{{.DockerRootDir}}')" | tail -1 | tr -dc '0-9'; }
@@ -79,6 +67,19 @@ if [ "${BOX_DEPLOY_SHA:-}" != "$sha" ]; then
     BOX_DEPLOY_SHA="$sha" exec scripts/box-deploy.sh "$sha"
 fi
 git log --oneline -1
+echo "== running parts"
+# The deployment's own: COMPOSE_PROFILES, from the environment or else .env, as Compose reads it, and
+# refused when it names a profile no long-running service has (a job's). The jobs' images are built
+# whatever runs: the upgrade takes its own backup, and cron runs the others.
+# A refusal stops the deploy: an assignment carries the script's exit status, a process
+# substitution would not.
+named="$(python3 scripts/host-memory.py --profiles)"
+running=()
+[ -z "$named" ] || mapfile -t running <<< "$named"
+UP_PROFILES=()
+for p in "${running[@]}"; do UP_PROFILES+=(--profile "$p"); done
+PROFILES=(--profile tenant-delete --profile backup --profile cold-export --profile tenant-usage "${UP_PROFILES[@]}")
+echo "${running[*]:-none}"
 echo "== memory budget"
 # Every limit and heap, and the notebook share, derived from this host (ADR-0050).
 python3 scripts/host-memory.py
