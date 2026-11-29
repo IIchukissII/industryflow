@@ -66,7 +66,7 @@ def test_every_need_is_a_measurement_and_no_size_is_chosen():
     assert int(ref["readings_per_second"]) > 0 and int(ref["host_mib"]) > 0
     assert isinstance(ref["measured"], datetime.date)
     for name, s in NEED["services"].items():
-        assert set(s) <= {"resident_mib", "cold_mib", "probe", "heap", "processes"}, name
+        assert set(s) <= {"resident_mib", "cold_mib", "probe", "heap", "processes", "profile"}, name
         assert int(s["resident_mib"]) >= 0 and int(s["cold_mib"]) >= 0, name
     for name, s in NEED["sessions"].items():
         assert set(s) == {"resident_mib", "cold_mib", "measured"}, name
@@ -305,3 +305,48 @@ def test_the_environment_template_sets_no_budget_variable():
     written = set(host_memory.budget(NEED, LARGE_HOST_MIB, LARGE_SWAP_MIB, processors=CPUS))
     set_there = {line.split("=", 1)[0] for line in ENV_EXAMPLE.splitlines() if re.match(r"^[A-Z0-9_]+=", line)}
     assert not written & set_there, f".env.example sets budget variables: {sorted(written & set_there)}"
+
+
+def test_each_measured_service_names_the_profile_compose_runs_it_under():
+    """A service's profile decides whether it holds the host's memory: the budget's and compose's agree."""
+    for name, s in NEED["services"].items():
+        assert COMPOSE[name].get("profiles", []) == ([s["profile"]] if "profile" in s else []), name
+
+
+def test_a_part_the_deployment_does_not_run_gives_the_pool_its_memory():
+    """Only what runs holds the host: a profile left out of COMPOSE_PROFILES leaves its services' memory to
+    the notebook pool, and its variables are still written, since Compose reads every service's."""
+    every = {s["profile"] for s in NEED["services"].values() if "profile" in s}
+    assert every == {"notebooks", "ops-agent"}
+    full = host_memory.budget(NEED, LARGE_HOST_MIB, LARGE_SWAP_MIB, processors=CPUS, profiles=every)
+    assert full == host_memory.budget(NEED, LARGE_HOST_MIB, LARGE_SWAP_MIB, processors=CPUS)
+    core = host_memory.budget(NEED, LARGE_HOST_MIB, LARGE_SWAP_MIB, processors=CPUS, profiles={"notebooks"})
+    agent = host_memory.limit_var("ops-agent")
+    assert core.keys() == full.keys() and core[agent] == full[agent]
+    gained = int(core["NOTEBOOK_MEMORY_SHARE_MIB"]) - int(full["NOTEBOOK_MEMORY_SHARE_MIB"])
+    assert gained == int(full[agent].rstrip("m"))
+
+
+def test_a_job_profile_is_refused_as_a_running_part():
+    """`up` starts every service of a listed profile: a job's would run with every deploy."""
+    with pytest.raises(ValueError, match="backup"):
+        host_memory.budget(NEED, LARGE_HOST_MIB, LARGE_SWAP_MIB, processors=CPUS, profiles={"notebooks", "backup"})
+
+
+def test_compose_profiles_come_from_the_environment_before_the_env_file(tmp_path, monkeypatch):
+    env = tmp_path / ".env"
+    env.write_text('X=1\nCOMPOSE_PROFILES="notebooks, ops-agent"\n')
+    monkeypatch.delenv("COMPOSE_PROFILES", raising=False)
+    assert host_memory.compose_profiles(env) == {"notebooks", "ops-agent"}
+    monkeypatch.setenv("COMPOSE_PROFILES", "")
+    assert host_memory.compose_profiles(env) == set()
+    assert host_memory.compose_profiles(tmp_path / "missing") == set()
+
+
+def test_the_deployment_names_its_running_parts_and_no_script_fixes_them():
+    """The template names the variable and runs nothing optional; box-deploy brings up what it names."""
+    assert re.search(r"^COMPOSE_PROFILES=$", ENV_EXAMPLE, re.M)
+    deploy = (ROOT / "scripts" / "box-deploy.sh").read_text()
+    for profile in ("notebooks", "ops-agent"):
+        assert f"--profile {profile}" not in deploy, f"box-deploy fixes {profile}"
+    assert "COMPOSE_PROFILES" in deploy

@@ -17,11 +17,11 @@
 # (default 20) free on Docker's disk it prunes all build cache and dangling images, and refuses if
 # that is still not enough, before the checkout moves.
 #
-# The infrastructure agent (profile ops-agent) is built and run when the environment enables it, i.e.
-# `.env` sets OPS_AGENT_WEBHOOK_SECRET. A single-file mount keeps the file the checkout replaced until
-# its container is recreated, so every running service that mounts a file the deploy changed is
-# recreated (scripts/compose_file_mounts.py); the monitoring stack is recreated last whatever changed,
-# since it also reads directories of rules and dashboards.
+# The optional running parts (the notebook hub, the infrastructure agent) are built and run when
+# COMPOSE_PROFILES names their profiles (.env.example). A single-file mount keeps the file the
+# checkout replaced until its container is recreated, so every running service that mounts a file the
+# deploy changed is recreated (scripts/compose_file_mounts.py); the monitoring stack is recreated last
+# whatever changed, since it also reads directories of rules and dashboards.
 #
 # A failure never leaves the stream engines stopped: they are started again on any exit.
 set -euo pipefail
@@ -36,12 +36,18 @@ restore_spark() {
 trap restore_spark EXIT
 cd "$(dirname "$0")/.."
 ref="${1:-origin/main}"
-PROFILES=(--profile notebooks --profile tenant-delete --profile backup --profile cold-export --profile tenant-usage)
-UP_PROFILES=(--profile notebooks)
-if grep -qE '^OPS_AGENT_WEBHOOK_SECRET=.+' .env 2>/dev/null; then
-    PROFILES+=(--profile ops-agent)
-    UP_PROFILES+=(--profile ops-agent)
+# The running parts are the deployment's: COMPOSE_PROFILES, from the environment or else .env, as
+# Compose reads it (scripts/host-memory.py refuses a profile no long-running service has). The jobs'
+# images are built whatever runs: the upgrade takes its own backup, and cron runs the others.
+if [ -z "${COMPOSE_PROFILES+set}" ]; then
+    COMPOSE_PROFILES="$(sed -n 's/^COMPOSE_PROFILES=//p' .env 2>/dev/null | tail -1 | tr -d "\"'")"
 fi
+UP_PROFILES=()
+IFS=, read -ra running <<< "$COMPOSE_PROFILES"
+for p in "${running[@]}"; do
+    p="${p// /}"; [ -n "$p" ] && UP_PROFILES+=(--profile "$p")
+done
+PROFILES=(--profile tenant-delete --profile backup --profile cold-export --profile tenant-usage "${UP_PROFILES[@]}")
 min_free="${BOX_MIN_FREE_GB:-20}"
 
 free_gb() { df -BG --output=avail "$(docker info -f '{{.DockerRootDir}}')" | tail -1 | tr -dc '0-9'; }
