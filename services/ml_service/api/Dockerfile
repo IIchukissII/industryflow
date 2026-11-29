@@ -55,7 +55,7 @@ EXPOSE 8002
 
 # Run with uvicorn. ML_SERVICE_WORKERS, the worker count, is the deployment's (ADR-0050 dec 9): the image
 # sets none. Worker count x the DB pool size (max 4) must stay within the DB role's connection limit
-# (ml_service_user = 10).
+# (ml_service_user = 20; tests/config_guards/test_ml_service_connection_budget.py).
 # Request metrics from every uvicorn worker, aggregated at /metrics: without a shared directory
 # each scrape reads one worker's counters. Emptied at start so a restart drops stale files; also
 # created above, so importing the app outside this CMD (smoke tests) finds it.

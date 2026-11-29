@@ -43,8 +43,8 @@ RUN pip3 install --no-cache-dir -r /tmp/requirements.txt && rm /tmp/requirements
 # docs/architecture/stream-processing.md). Baked in (not --packages) so the versions are pinned
 # to this image's Hadoop (3.4.2) and resolve offline on every node. Spark 4 bundles Hadoop 3.4.x,
 # whose S3A uses the AWS SDK v2 (software.amazon.awssdk:bundle), not the v1 aws-java-sdk-bundle.
-# The jar versions, the netty patch set and the removals live in patch-spark-jars.sh, shared by all
-# three Spark images.
+# The jar versions, the netty patch set and the removals live in patch-spark-jars.sh, shared by both
+# Spark images.
 COPY patch-spark-jars.sh spark-jars.sha256 trim-aws-bundle.py /tmp/
 RUN sh /tmp/patch-spark-jars.sh && rm /tmp/patch-spark-jars.sh /tmp/spark-jars.sha256 /tmp/trim-aws-bundle.py
 
