@@ -1603,6 +1603,10 @@ services:
       # there are not loaded either.
       GF_PLUGINS_PREINSTALL_DISABLED: "true"
       GF_PATHS_PLUGINS: /tmp/grafana-plugins
+      # Every bundled data source with a backend runs as a process of its own from Grafana's start, each
+      # its share of the service's need (ADR-0050 dec 1); the provisioned two, Prometheus and Loki, are the
+      # only ones left loaded (tests/config_guards/test_grafana_plugins.py).
+      GF_PLUGINS_DISABLE_PLUGINS: "cloudwatch,elasticsearch,grafana-postgresql-datasource,grafana-pyroscope-datasource,influxdb,jaeger,mssql,mysql,opentsdb,stackdriver,tempo,zipkin"
     volumes:
       - grafana-data:/var/lib/grafana
       - dashboards-verify-key:/etc/grafana/dashboards-verify:ro
