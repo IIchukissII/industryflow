@@ -513,9 +513,9 @@ services:
       - "5000"
       - --allowed-hosts
       - "*"
-      # MLflow's default is 4 uvicorn processes, ~180 MB each.
+      # Its server processes, each a copy of MLflow (ADR-0050 dec 9).
       - --workers
-      - ${MLFLOW_WORKERS:-1}
+      - ${MLFLOW_WORKERS:?run scripts/host-memory.py}
     depends_on:
       db-migrate:
         condition: service_completed_successfully
@@ -680,7 +680,7 @@ services:
       NOTEBOOK_ORIGIN: ${NOTEBOOK_ORIGIN:-https://localhost:3444}
       # Workers x (pool size + overflow) must fit api_gateway_user's CONNECTION LIMIT
       # (services/api_gateway/tests/test_db_connection_budget.py checks it).
-      API_GATEWAY_WORKERS: ${API_GATEWAY_WORKERS:-2}
+      API_GATEWAY_WORKERS: ${API_GATEWAY_WORKERS:?run scripts/host-memory.py}
       API_GATEWAY_DB_POOL_SIZE: ${API_GATEWAY_DB_POOL_SIZE:-5}
       API_GATEWAY_DB_MAX_OVERFLOW: ${API_GATEWAY_DB_MAX_OVERFLOW:-2}
       # The capability-use record's retention (ADR-0042 dec 10); the database refuses under 30 days.
@@ -801,7 +801,7 @@ services:
       KAFKA_TOPIC_SENSOR_DATA: ${KAFKA_TOPIC_SENSOR_DATA}
       # ingestion-edge forwards the verified cert as X-Client-*; nothing else is read.
       DEVICE_IDENTITY_HEADERS: x-client
-      INGESTION_WORKERS: 2
+      INGESTION_WORKERS: ${INGESTION_WORKERS:?run scripts/host-memory.py}
       # The shared count of tenant quotas (ADR-0002 dec 3, ADR-0049 dec 4): counters only.
       QUOTA_REDIS_URL: redis://quota-redis:6379/0
       # The tenant's readings cap: a whole number, off, or a share of the ingest capacity; unset takes the
@@ -997,6 +997,7 @@ services:
       DB_NAME: ${DB_NAME}
       ML_SERVICE_DB_USER: ${ML_SERVICE_DB_USER}
       ML_SERVICE_DB_PASSWORD: ${ML_SERVICE_DB_PASSWORD}
+      ML_SERVICE_WORKERS: ${ML_SERVICE_WORKERS:?run scripts/host-memory.py}
       JWT_SECRET_KEY: ${JWT_SECRET_KEY}
       MLFLOW_TRACKING_URI: ${MLFLOW_TRACKING_URI}
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}

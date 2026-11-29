@@ -32,6 +32,12 @@
 # becomes the need. measured_heap_mib: the heap the service's resident and cold need were measured with;
 # a guard fails when the derived heap differs, until the need is measured again. A store's memory cap (Redis maxmemory) is a fraction of its memory; Postgres settings
 # likewise, of timescaledb's limit or of the reserve.
+# [services.<name>.processes]: a service that runs its work in processes of its software (ADR-0050 dec 9):
+#   cpu_at_reference, the processors it used at the reference rate, and cpu_on_journeys, its highest minute
+#   on the journeys, each the highest of the measured runs (cAdvisor's container_cpu_usage_seconds_total).
+#   It runs as many processes as the larger, the first scaled to the deployment's ingest capacity, fills
+#   with the headroom, at least one; var carries the count. measured_processes: the count its need was
+#   measured with; a guard fails when the derived count differs, until the need is measured again.
 # effective_cache_size is the planner's guess of the cache it reads through: half the reserve, as before.
 
 headroom = 1.10
@@ -138,6 +144,13 @@ resident_mib = 106
 cold_mib = 353
 probe = "python"
 
+[services.mlflow.processes]
+var = "MLFLOW_WORKERS"
+cpu_at_reference = 0.006
+cpu_on_journeys = 0.043
+measured_processes = 1
+measured = 2026-11-29
+
 [services.spark-streaming]
 resident_mib = 1082
 cold_mib = 480
@@ -155,6 +168,13 @@ resident_mib = 194
 cold_mib = 170
 probe = "python"
 
+[services.api-gateway.processes]
+var = "API_GATEWAY_WORKERS"
+cpu_at_reference = 0.019
+cpu_on_journeys = 0.173
+measured_processes = 2
+measured = 2026-11-29
+
 [services.frontend]
 resident_mib = 7
 cold_mib = 4
@@ -162,6 +182,13 @@ cold_mib = 4
 [services.ingestion-service]
 resident_mib = 118
 cold_mib = 108
+
+[services.ingestion-service.processes]
+var = "INGESTION_WORKERS"
+cpu_at_reference = 0.723
+cpu_on_journeys = 0.598
+measured_processes = 2
+measured = 2026-11-29
 
 [services.ingestion-edge]
 resident_mib = 19
@@ -180,6 +207,13 @@ probe = "python"
 resident_mib = 554
 cold_mib = 567
 probe = "python"
+
+[services.ml-service-api.processes]
+var = "ML_SERVICE_WORKERS"
+cpu_at_reference = 0.008
+cpu_on_journeys = 0.162
+measured_processes = 2
+measured = 2026-11-29
 
 [services.notebook-hub]
 resident_mib = 164

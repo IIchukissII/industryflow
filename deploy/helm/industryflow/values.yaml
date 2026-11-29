@@ -114,6 +114,8 @@ apps:
     image: industryflow-api-gateway
     # Immutable digest (sha256:…); when set it overrides image.tag. See values-digests.yaml.
     digest: ""
+    # Its uvicorn worker count, of its measured processor time (measuredResources.processes, ADR-0050 dec 9).
+    processEnv: [API_GATEWAY_WORKERS]
     # Secret keys this workload receives (its own scoped Secret — not the whole bundle).
     secretKeys: [API_GATEWAY_DB_PASSWORD, JWT_SECRET_KEY]
     # Exposes Prometheus metrics at /metrics → a ServiceMonitor is generated for it.
@@ -136,6 +138,8 @@ apps:
     enabled: true
     image: industryflow-ml-service-api
     digest: ""
+    # Its uvicorn worker count, of its measured processor time (measuredResources.processes, ADR-0050 dec 9).
+    processEnv: [ML_SERVICE_WORKERS]
     # No MLFLOW_DB_*: ml-service reaches MLflow over its REST API, never the MLflow DB directly.
     # MODEL_READ_* is a READ-ONLY object-store principal scoped to admitted uploads
     # (tenant_*/uploads/*): an uploaded artifact is registered by its s3:// location (ADR-0030), so
@@ -180,6 +184,8 @@ apps:
     enabled: true
     image: industryflow-ingestion-service
     digest: ""
+    # Its uvicorn worker count, of its measured processor time (measuredResources.processes, ADR-0050 dec 9).
+    processEnv: [INGESTION_WORKERS]
     # mTLS-only, holds no DB role and no app secrets (ADR-0002) — gets no Secret.
     secretKeys: []
     # Scraped through a metrics-only listener in the pod, never on the device port, which only the
@@ -375,8 +381,7 @@ infra:
     image: industryflow-mlflow
     digest: ""
     port: 5000
-    # Server processes (MLflow's default is 4, ~180 MB each); the pod's memory is its measured need with 1.
-    workers: 1
+    # Its server processes are measuredResources.processes.MLFLOW_WORKERS (ADR-0050 dec 9).
     external: { trackingUri: "" }
 
 # ---------------------------------------------------------------------------
@@ -622,10 +627,9 @@ config:
   CORS_ORIGINS: "https://app.industryflow.local"
   # The ingress is HTTPS-only (ADR-0004 dec 1), so the api-gateway session cookies are Secure.
   COOKIE_SECURE: "true"
-  # api-gateway DB footprint: (replicas, or hpa.maxReplicas) x workers x (pool size + overflow)
-  # must fit api_gateway_user's CONNECTION LIMIT (50). One worker per pod: Kubernetes scales
-  # with pods. services/api_gateway/tests/test_db_connection_budget.py checks these defaults.
-  API_GATEWAY_WORKERS: "1"
+  # api-gateway DB footprint: (replicas, or hpa.maxReplicas) x workers (measuredResources.processes)
+  # x (pool size + overflow) must fit api_gateway_user's CONNECTION LIMIT (50).
+  # services/api_gateway/tests/test_db_connection_budget.py checks these defaults.
   API_GATEWAY_DB_POOL_SIZE: "5"
   API_GATEWAY_DB_MAX_OVERFLOW: "2"
   # The capability-use record's retention (ADR-0042 dec 10); the database refuses under 30 days.
@@ -1020,4 +1024,9 @@ measuredResources:
   notebookGuarantees:
     authoring: 627Mi
     analytics: 67Mi
+  processes:
+    MLFLOW_WORKERS: "1"
+    API_GATEWAY_WORKERS: "1"
+    INGESTION_WORKERS: "1"
+    ML_SERVICE_WORKERS: "1"
 # <<< measured resources <<<

@@ -13,6 +13,7 @@ service Compose does not run.
 """
 from __future__ import annotations
 
+import copy
 import datetime
 import importlib.util
 import re
@@ -65,7 +66,7 @@ def test_every_need_is_a_measurement_and_no_size_is_chosen():
     assert int(ref["readings_per_second"]) > 0 and int(ref["host_mib"]) > 0
     assert isinstance(ref["measured"], datetime.date)
     for name, s in NEED["services"].items():
-        assert set(s) <= {"resident_mib", "cold_mib", "probe", "heap"}, name
+        assert set(s) <= {"resident_mib", "cold_mib", "probe", "heap", "processes"}, name
         assert int(s["resident_mib"]) >= 0 and int(s["cold_mib"]) >= 0, name
     for name, s in NEED["sessions"].items():
         assert set(s) == {"resident_mib", "cold_mib", "measured"}, name
@@ -88,6 +89,45 @@ def test_a_jvms_heap_is_its_live_set_and_its_need_was_measured_with_that_heap():
         assert derived == int(heap["measured_heap_mib"]), (
             f"{name}: the heap is {derived} MiB, its need was measured with {heap['measured_heap_mib']} MiB; "
             "measure the need again (docs/operations/capacity.md#the-jvms-heaps)")
+
+
+def test_a_services_processes_follow_its_processor_time_and_its_need_was_measured_with_that_count():
+    """ADR-0050 dec 9: a service that runs its work in processes runs as many as its measured processor time
+    fills, at least one; its need holds only for the count it was measured with (``measured_processes``)."""
+    counted = {n: s["processes"] for n, s in NEED["services"].items() if "processes" in s}
+    assert counted, "no process count in the measurement"
+    written = host_memory.budget(NEED, LARGE_HOST_MIB, LARGE_SWAP_MIB, processors=CPUS)
+    for name, p in counted.items():
+        assert isinstance(p["measured"], datetime.date), name
+        assert int(written[p["var"]]) == int(p["measured_processes"]), (
+            f"{name}: the budget gives it {written[p['var']]} processes, its need was measured with "
+            f"{p['measured_processes']}; measure the need again (docs/operations/capacity.md)")
+
+
+def test_a_larger_capacity_gives_a_busy_service_more_processes():
+    """The count scales with the rate the deployment carries, and a service with no work keeps one."""
+    need = copy.deepcopy(NEED)
+    rate = int(need["reference"]["readings_per_second"])
+    need["services"]["ingestion-service"]["processes"].update(cpu_at_reference=0.9, cpu_on_journeys=0.1)
+    var = need["services"]["ingestion-service"]["processes"]["var"]
+    assert host_memory.processes(need, rate)[var] == "1"
+    assert host_memory.processes(need, rate * 2)[var] == "2"
+    assert host_memory.processes(need, 0)[var] == "1"
+
+
+def test_no_deployment_chooses_a_process_count():
+    """Both sides of dec 9: every uvicorn or MLflow server takes its count from the budget, and no image,
+    compose service or chart value sets one."""
+    texts = {str(f.relative_to(ROOT)): f.read_text() for f in [*ROOT.glob("services/**/Dockerfile*"),
+             ROOT / "docker-compose.yml", *(ROOT / "deploy" / "helm" / "industryflow").rglob("*.yaml")]}
+    for path, text in texts.items():
+        # The chart's measured block is the budget's own output (scripts/host-memory.py --helm).
+        text = re.sub(rf"{re.escape(host_memory.CHART_BEGIN)}.*?{re.escape(host_memory.CHART_END)}", "", text, flags=re.S)
+        assert not re.search(r"--workers[\s\"',-]+\d", text), f"{path} sets a worker count"
+        assert not re.search(r"^\s*(ENV\s+)?[A-Z_]*WORKERS[=:]\s*\"?\d", text, re.M), f"{path} sets a worker count"
+        for m in re.finditer(r"--workers", text):
+            line = text[m.start():text.find("\n", m.start())] + text[text.find("\n", m.start()):][:120]
+            assert re.search(r"[A-Z_]+WORKERS", line), f"{path}: a --workers not from the budget"
 
 
 def test_the_need_was_held_by_the_host_it_was_measured_on():
@@ -179,6 +219,19 @@ def test_a_host_without_room_for_one_session_is_refused_naming_what_it_lacks():
     with pytest.raises(ValueError, match="it lacks 1 MiB of memory"):
         host_memory.budget(NEED, base + least - 1, LARGE_SWAP_MIB, processors=CPUS)
     assert host_memory.budget(NEED, base + least, LARGE_SWAP_MIB, processors=CPUS)["NOTEBOOK_MEMORY_SHARE_MIB"] == str(least)
+
+
+def test_the_smallest_deployment_holds_the_platform_and_one_session():
+    """ADR-0050 dec 6: the floor, one host of 8 GB as the reference host reports it and its swap, carries the
+    platform's measured need, the reserve and one authoring session's guarantee; a measurement that no longer
+    fits it fails here, at the change that records it, not on the smallest host after it."""
+    floor = NEED["floor"]
+    assert int(floor["memory_mib"]) <= 8 * 1024, "the floor is larger than 8 GB"
+    try:
+        out = host_memory.budget(NEED, int(floor["memory_mib"]), int(floor["swap_mib"]), processors=CPUS)
+    except ValueError as e:
+        pytest.fail(f"the floor of {floor['memory_mib']} MiB no longer holds the platform: {e}")
+    assert int(out["NOTEBOOK_MEMORY_SHARE_MIB"]) >= host_memory.guarantees(NEED)["authoring"]
 
 
 def test_without_swap_the_cold_pages_sit_in_memory():

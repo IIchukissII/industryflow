@@ -4,7 +4,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
 """The resource budget of a single host (ADR-0050; the notebook pool, ADR-0018 dec 6): every long-running
-Compose service's memory and swap limits and heaps, the notebook pool and its swap, each notebook profile's
+Compose service's memory and swap limits, heaps and process counts, the notebook pool and its swap, each notebook profile's
 guarantee, and the capacities the tenants' caps are shares of (ADR-0050 dec 4, ADR-0049 dec 14), derived
 from the platform's measured need and the host's memory, swap and processors.
 
@@ -23,6 +23,9 @@ a session may grow into the whole pool, and the pool guarantees each its profile
 times the headroom. The cgroup is a systemd slice where Docker's cgroup driver is systemd, else a cgroupfs
 path; the hub sets its limits before each of its starts (services/notebook_hub/pool.py).
 
+A service that runs its work in processes runs as many as its measured processor time at that capacity
+fills, at least one (ADR-0050 dec 9).
+
 The capacities: the readings the ingest path carries per second, the host's processors times the rate
 measured per processor, at most the highest rate the need was measured at; and the notebook sessions the
 pool holds at once, the pool over one authoring session's guarantee.
@@ -40,6 +43,7 @@ not fit the host's memory, naming what the host lacks.
 from __future__ import annotations
 
 import argparse
+import math
 import pathlib
 import re
 import subprocess
@@ -156,6 +160,22 @@ def ingest_capacity(need: dict, processors: int) -> int:
     return min(processors * per, int(need["reference"]["readings_per_second"]))
 
 
+def processes(need: dict, capacity: int) -> dict:
+    """Each process count, by variable (ADR-0050 dec 9): as many processes as the processor time its service
+    uses fills, with the headroom, at least one. The time is measured at the reference rate, scaled to the
+    ``capacity`` the deployment carries, and on the journeys, whatever the rate; a process beyond it holds a
+    copy of the software and does no work."""
+    rate = int(need["reference"]["readings_per_second"])
+    out = {}
+    for s in need["services"].values():
+        p = s.get("processes")
+        if p is None:
+            continue
+        cpu = max(float(p["cpu_at_reference"]) * capacity / rate, float(p["cpu_on_journeys"]))
+        out[p["var"]] = str(max(1, math.ceil(cpu * float(need["headroom"]))))
+    return out
+
+
 def budget(need: dict, host_mib: int, swap_mib: int, driver: str = "systemd", *, processors: int) -> dict:
     """Every variable of the budget, by name. ``ValueError`` when the platform and one authoring session do
     not fit the host."""
@@ -183,7 +203,9 @@ def budget(need: dict, host_mib: int, swap_mib: int, driver: str = "systemd", *,
         out[session_var(profile)] = str(mib)
     out["NOTEBOOK_CGROUP_PARENT"] = POOL_SLICE if driver == "systemd" else POOL_PATH
     # The capacities the tenants' caps are shares of (ADR-0049 dec 14).
-    out["INGEST_CAPACITY_READINGS_PER_SECOND"] = str(ingest_capacity(need, processors))
+    capacity = ingest_capacity(need, processors)
+    out["INGEST_CAPACITY_READINGS_PER_SECOND"] = str(capacity)
+    out.update(processes(need, capacity))
     out["NOTEBOOK_SESSION_CAPACITY"] = str(pool // least["authoring"])
     return out
 
@@ -242,6 +264,9 @@ def chart_resources(need: dict) -> dict:
                      for n, (r, lim) in services.items()},
         "heaps": heaps(need, {n: r for n, (r, _) in services.items()}, reserve_mib(need)),
         "notebookGuarantees": {p: f"{mib}Mi" for p, mib in guarantees(need).items()},
+        # A pod's processes at the reference rate: a cluster's ingest capacity is not derived (ADR-0050
+        # Deferred), and it carries more with more pods.
+        "processes": processes(need, int(need["reference"]["readings_per_second"])),
     }
 
 
@@ -261,6 +286,8 @@ def chart_block(need: dict) -> str:
     lines += [f'    {var}: "{value}"' for var, value in r["heaps"].items()]
     lines.append("  notebookGuarantees:")
     lines += [f"    {p}: {v}" for p, v in r["notebookGuarantees"].items()]
+    lines.append("  processes:")
+    lines += [f'    {var}: "{n}"' for var, n in r["processes"].items()]
     return "\n".join(lines + [CHART_END])
 
 
