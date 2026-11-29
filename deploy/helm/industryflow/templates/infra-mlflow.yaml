@@ -88,7 +88,7 @@ spec:
             - --allowed-hosts
             - "*"
             - --workers
-            - {{ .Values.infra.mlflow.workers | quote }}
+            - {{ required "measuredResources.processes has no MLFLOW_WORKERS: run scripts/host-memory.py --helm" .Values.measuredResources.processes.MLFLOW_WORKERS | quote }}
           env:
             # MLflow's GenAI job runner and its queue consumers: nothing here submits a job.
             - name: MLFLOW_SERVER_ENABLE_JOB_EXECUTION

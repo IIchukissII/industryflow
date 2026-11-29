@@ -8,7 +8,9 @@
 #
 # 1. S3A for an object-storage checkpoint (ADR-0006, docs/architecture/stream-processing.md): baked in,
 #    not --packages, so it is pinned to the image's Hadoop (3.4.2) and resolves offline. Spark 4's
-#    Hadoop 3.4.x S3A uses the AWS SDK v2 bundle.
+#    Hadoop 3.4.x S3A uses the AWS SDK v2 bundle, trimmed after its digest is checked to the services
+#    S3A reaches (trim-aws-bundle.py): a JVM keeps every classpath jar's central directory on its heap,
+#    about 51 MiB for the whole bundle in each job's live set (ADR-0050 dec 8).
 # 2. Netty: the distribution's 4.2.x set is replaced as a WHOLE set with a fixed patch release. Netty
 #    modules of one release are built against each other; swapping only netty-handler would mix
 #    versions on the classpath.
@@ -53,6 +55,7 @@ fetch() {
 
 fetch org/apache/hadoop hadoop-aws "$HADOOP_AWS_VERSION" "" "$JARS/hadoop-aws-$HADOOP_AWS_VERSION.jar"
 fetch software/amazon/awssdk bundle "$AWS_SDK_VERSION" "" "$JARS/bundle-$AWS_SDK_VERSION.jar"
+python3 "$(dirname "$0")/trim-aws-bundle.py" "$JARS/bundle-$AWS_SDK_VERSION.jar" "$JARS/hadoop-aws-$HADOOP_AWS_VERSION.jar"
 
 found=0
 for jar in "$JARS"/netty-*-"$NETTY_FROM"*.jar; do
@@ -75,4 +78,4 @@ if ls "$JARS" | grep -E "^netty-.*-$NETTY_FROM|^derby" >/dev/null; then
     ls "$JARS" | grep -E "^netty-.*-$NETTY_FROM|^derby" >&2
     exit 1
 fi
-echo "spark jars patched: $found netty jars -> $NETTY_TO, aws sdk $AWS_SDK_VERSION, derby + connect-repl removed"
+echo "spark jars patched: $found netty jars -> $NETTY_TO, aws sdk $AWS_SDK_VERSION trimmed, derby + connect-repl removed"

@@ -102,7 +102,8 @@ psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<-'
     ALTER ROLE api_gateway_user CONNECTION LIMIT 50;
     ALTER ROLE spark_streaming_user CONNECTION LIMIT 50;
     ALTER ROLE alert_service_user CONNECTION LIMIT 50;
-    ALTER ROLE ml_service_user CONNECTION LIMIT 10;
+    -- Processes x pool max 4 x the chart's autoscaler ceiling, 4 replicas (migration 39).
+    ALTER ROLE ml_service_user CONNECTION LIMIT 20;
     ALTER ROLE mlflow_user CONNECTION LIMIT 20;
     ALTER ROLE metrics_user CONNECTION LIMIT 5;
     -- Single-node daily batch (one connection at a time); a small ceiling is plenty.

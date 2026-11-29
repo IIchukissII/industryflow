@@ -27,11 +27,18 @@
 #   notebook pool gives it; it has no size.
 # A JVM's heap is its measured live set (live_mib: the old generation after a full collection at the end of
 # the reference load, `jcmd <pid> GC.class_histogram`'s total) times heap_headroom, the collector's room, at
-# least min_mib: Spark's memory manager refuses a heap under 1.5 x its 300 MiB reserve (450). Never a
+# least min_mib: Spark's memory manager refuses a usable heap under 1.5 x its 300 MiB reserve (450),
+# and the serial collector's usable heap is -Xmx less one survivor space, so Spark's least -Xmx is 466. Never a
 # fraction of the memory limit: a collector that may grow the heap to its ceiling fills it, and the ceiling
 # becomes the need. measured_heap_mib: the heap the service's resident and cold need were measured with;
 # a guard fails when the derived heap differs, until the need is measured again. A store's memory cap (Redis maxmemory) is a fraction of its memory; Postgres settings
 # likewise, of timescaledb's limit or of the reserve.
+# [services.<name>.processes]: a service that runs its work in processes of its software (ADR-0050 dec 9):
+#   cpu_at_reference, the processors it used at the reference rate, and cpu_on_journeys, its highest minute
+#   on the journeys, each the highest of the measured runs (cAdvisor's container_cpu_usage_seconds_total).
+#   It runs as many processes as the larger, the first scaled to the deployment's ingest capacity, fills
+#   with the headroom, at least one; var carries the count. measured_processes: the count its need was
+#   measured with; a guard fails when the derived count differs, until the need is measured again.
 # effective_cache_size is the planner's guess of the cache it reads through: half the reserve, as before.
 
 headroom = 1.10
@@ -42,7 +49,7 @@ heap_headroom = 2.5
 [reference]
 readings_per_second = 500
 host_mib = 7765
-measured = 2026-11-26
+measured = 2026-11-29
 
 [ingest]
 # 500 readings/s sustained for 56 minutes on 4 processors, p95 within the objective (capacity.md).
@@ -103,145 +110,173 @@ POSTGRES_EFFECTIVE_CACHE_SIZE = { of = "reserve", fraction = 0.5 }
 # cold need includes a start's peak: a start touches every page once, and what it does not keep may sit in swap.
 
 [services.zookeeper]
-resident_mib = 45
-cold_mib = 46
+resident_mib = 34
+cold_mib = 72
 heap = { kind = "jvm-opts", var = "ZOOKEEPER_HEAP_OPTS", live_mib = 9, min_mib = 64, measured = 2026-11-28, measured_heap_mib = 64 }
 
 [services.kafka]
-resident_mib = 588
-cold_mib = 160
+resident_mib = 507
+cold_mib = 389
 heap = { kind = "jvm-opts", var = "KAFKA_HEAP_OPTS", live_mib = 151, min_mib = 64, measured = 2026-11-28, measured_heap_mib = 377 }
 
 [services.timescaledb]
-resident_mib = 290
-cold_mib = 48
+resident_mib = 364
+cold_mib = 63
 
 [services.redis]
 resident_mib = 4
-cold_mib = 1
+cold_mib = 2
 # Half its memory: an append-only rewrite forks, and its copy-on-write pages and the client and AOF buffers
 # are not counted in maxmemory, so the store refuses writes before it is stopped (ADR-0015 dec 8).
 heap = { kind = "redis", var = "REDIS_MAXMEMORY", fraction = 0.5 }
 
 [services.quota-redis]
 resident_mib = 2
-cold_mib = 2
+cold_mib = 3
 # Half its memory: it evicts the keys nearest their expiry before it is stopped (ADR-0049 dec 4).
 heap = { kind = "redis", var = "QUOTA_REDIS_MAXMEMORY", fraction = 0.5 }
 
 [services.minio]
-resident_mib = 352
-cold_mib = 18
+resident_mib = 370
+cold_mib = 74
 
 [services.mlflow]
 resident_mib = 106
-cold_mib = 353
+cold_mib = 382
 probe = "python"
+
+[services.mlflow.processes]
+var = "MLFLOW_WORKERS"
+cpu_at_reference = 0.006
+cpu_on_journeys = 0.043
+measured_processes = 1
+measured = 2026-11-29
 
 [services.spark-streaming]
-resident_mib = 1082
-cold_mib = 480
+resident_mib = 1076
+cold_mib = 356
 probe = "python"
-heap = { kind = "size", var = "SPARK_STREAMING_DRIVER_MEMORY", live_mib = 181, min_mib = 450, measured = 2026-11-28, measured_heap_mib = 452 }
+heap = { kind = "size", var = "SPARK_STREAMING_DRIVER_MEMORY", live_mib = 106, min_mib = 466, measured = 2026-11-29, measured_heap_mib = 466 }
 
 [services.spark-aggregations]
-resident_mib = 1069
-cold_mib = 463
+resident_mib = 1011
+cold_mib = 391
 probe = "python"
-heap = { kind = "size", var = "SPARK_AGGREGATIONS_DRIVER_MEMORY", live_mib = 240, min_mib = 450, measured = 2026-11-28, measured_heap_mib = 600 }
+heap = { kind = "size", var = "SPARK_AGGREGATIONS_DRIVER_MEMORY", live_mib = 156, min_mib = 466, measured = 2026-11-29, measured_heap_mib = 466 }
 
 [services.api-gateway]
-resident_mib = 194
-cold_mib = 170
+resident_mib = 166
+cold_mib = 65
 probe = "python"
 
+[services.api-gateway.processes]
+var = "API_GATEWAY_WORKERS"
+cpu_at_reference = 0.019
+cpu_on_journeys = 0.271
+measured_processes = 1
+measured = 2026-11-29
+
 [services.frontend]
-resident_mib = 7
-cold_mib = 4
+resident_mib = 6
+cold_mib = 6
 
 [services.ingestion-service]
-resident_mib = 118
-cold_mib = 108
+resident_mib = 63
+cold_mib = 56
+
+[services.ingestion-service.processes]
+var = "INGESTION_WORKERS"
+cpu_at_reference = 0.723
+cpu_on_journeys = 0.598
+measured_processes = 1
+measured = 2026-11-29
 
 [services.ingestion-edge]
-resident_mib = 19
+resident_mib = 23
 cold_mib = 3
 
 [services.device-crl-refresh]
 resident_mib = 0
-cold_mib = 3
+cold_mib = 7
 
 [services.alert-service-detector]
-resident_mib = 34
-cold_mib = 43
+resident_mib = 33
+cold_mib = 61
 probe = "python"
 
 [services.ml-service-api]
-resident_mib = 554
-cold_mib = 567
+resident_mib = 352
+cold_mib = 450
 probe = "python"
 
+[services.ml-service-api.processes]
+var = "ML_SERVICE_WORKERS"
+cpu_at_reference = 0.008
+cpu_on_journeys = 0.162
+measured_processes = 1
+measured = 2026-11-29
+
 [services.notebook-hub]
-resident_mib = 164
-cold_mib = 210
+resident_mib = 207
+cold_mib = 215
 
 [services.notebook-sql-proxy]
 resident_mib = 16
-cold_mib = 22
+cold_mib = 24
 
 [services.notebook-tracking-gateway]
-resident_mib = 34
-cold_mib = 72
+resident_mib = 35
+cold_mib = 99
 
 [services.notebook-cold-broker]
 resident_mib = 2
-cold_mib = 122
+cold_mib = 118
 
 [services.notebook-sso]
 resident_mib = 0
 cold_mib = 4
 
 [services.prometheus]
-resident_mib = 223
-cold_mib = 37
+resident_mib = 232
+cold_mib = 54
 
 [services.alertmanager]
-resident_mib = 32
-cold_mib = 10
+resident_mib = 36
+cold_mib = 11
 
 [services.ops-agent]
-resident_mib = 92
-cold_mib = 121
+resident_mib = 95
+cold_mib = 159
 probe = "python"
 
 [services.cadvisor]
-resident_mib = 44
-cold_mib = 6
+resident_mib = 46
+cold_mib = 10
 
 [services.node-exporter]
-resident_mib = 19
-cold_mib = 0
+resident_mib = 21
+cold_mib = 4
 
 [services.postgres-exporter]
-resident_mib = 20
-cold_mib = 0
+resident_mib = 22
+cold_mib = 4
 
 [services.redis-exporter]
-resident_mib = 13
-cold_mib = 2
+resident_mib = 15
+cold_mib = 3
 
 [services.kafka-exporter]
-resident_mib = 17
-cold_mib = 0
+resident_mib = 18
+cold_mib = 3
 
 [services.grafana]
-resident_mib = 417
-cold_mib = 177
+resident_mib = 226
+cold_mib = 157
 
 [services.loki]
-resident_mib = 187
-cold_mib = 28
+resident_mib = 190
+cold_mib = 34
 
 [services.promtail]
-resident_mib = 70
-cold_mib = 27
+resident_mib = 69
+cold_mib = 37

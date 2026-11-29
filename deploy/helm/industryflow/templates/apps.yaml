@@ -109,12 +109,17 @@ spec:
           envFrom:
             - configMapRef:
                 name: {{ include "industryflow.fullname" $root }}-config
-          {{- if or $app.secretKeys $app.secretEnv $app.edge $app.buildInfoPort $app.heapEnv }}
+          {{- if or $app.secretKeys $app.secretEnv $app.edge $app.buildInfoPort $app.heapEnv $app.processEnv }}
           env:
             {{- /* apps.<name>.heapEnv: env var -> its heap in measuredResources.heaps (ADR-0050 dec 7). */}}
             {{- range $envName, $heap := ($app.heapEnv | default dict) }}
             - name: {{ $envName }}
               value: {{ required (printf "measuredResources.heaps has no %s" $heap) (index $root.Values.measuredResources.heaps $heap) | quote }}
+            {{- end }}
+            {{- /* apps.<name>.processEnv: its process counts in measuredResources.processes (ADR-0050 dec 9). */}}
+            {{- range $envName := ($app.processEnv | default list) }}
+            - name: {{ $envName }}
+              value: {{ required (printf "measuredResources.processes has no %s: run scripts/host-memory.py --helm" $envName) (index $root.Values.measuredResources.processes $envName) | quote }}
             {{- end }}
             {{- /* ADR-0009 dec 4: each of the workload's own secretKeys by name, never a whole
                    Secret by envFrom, so an existingSecret holding every credential still hands this

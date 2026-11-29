@@ -53,8 +53,9 @@ ENV PYTHONPATH=/app
 # Expose port
 EXPOSE 8002
 
-# Run with uvicorn. Worker count x the DB pool size must stay within the DB role's
-# connection limit (ml_service_user = 10): 2 workers x max 4 = 8.
+# Run with uvicorn. ML_SERVICE_WORKERS, the worker count, is the deployment's (ADR-0050 dec 9): the image
+# sets none. Worker count x the DB pool size (max 4) must stay within the DB role's connection limit
+# (ml_service_user = 20; tests/config_guards/test_ml_service_connection_budget.py).
 # Request metrics from every uvicorn worker, aggregated at /metrics: without a shared directory
 # each scrape reads one worker's counters. Emptied at start so a restart drops stale files; also
 # created above, so importing the app outside this CMD (smoke tests) finds it.
@@ -63,4 +64,4 @@ ENV PROMETHEUS_MULTIPROC_DIR=/tmp/prometheus-multiproc
 # a new commit rebuilds no earlier layer.
 ARG INDUSTRYFLOW_REVISION=unknown
 ENV INDUSTRYFLOW_REVISION=${INDUSTRYFLOW_REVISION}
-CMD ["sh", "-c", "rm -rf \"$PROMETHEUS_MULTIPROC_DIR\" && mkdir -p \"$PROMETHEUS_MULTIPROC_DIR\" && exec uvicorn main:app --host 0.0.0.0 --port 8002 --workers 2"]
+CMD ["sh", "-c", "rm -rf \"$PROMETHEUS_MULTIPROC_DIR\" && mkdir -p \"$PROMETHEUS_MULTIPROC_DIR\" && exec uvicorn main:app --host 0.0.0.0 --port 8002 --workers \"${ML_SERVICE_WORKERS:?the deployment derives it: scripts/host-memory.py, ADR-0050 dec 9}\""]

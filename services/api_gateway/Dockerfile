@@ -35,9 +35,9 @@ USER 10001
 # Expose port
 EXPOSE 8000
 
-# Run API server. API_GATEWAY_WORKERS sets the uvicorn worker count per container; each worker
-# holds its own DB pool, so it is part of the connection budget (database.py).
-ENV API_GATEWAY_WORKERS=2
+# Run API server. API_GATEWAY_WORKERS, the uvicorn worker count per container, is the deployment's
+# (ADR-0050 dec 9): the image sets none. Each worker holds its own DB pool, so it is part of the
+# connection budget (database.py).
 # Request metrics from every uvicorn worker, aggregated at /metrics: without a shared directory
 # each scrape reads one worker's counters. Emptied at start so a restart drops stale files; also
 # created above, so importing the app outside this CMD (smoke tests) finds it.
@@ -46,4 +46,4 @@ ENV PROMETHEUS_MULTIPROC_DIR=/tmp/prometheus-multiproc
 # a new commit rebuilds no earlier layer.
 ARG INDUSTRYFLOW_REVISION=unknown
 ENV INDUSTRYFLOW_REVISION=${INDUSTRYFLOW_REVISION}
-CMD ["sh", "-c", "rm -rf \"$PROMETHEUS_MULTIPROC_DIR\" && mkdir -p \"$PROMETHEUS_MULTIPROC_DIR\" && exec uvicorn main:app --host 0.0.0.0 --port 8000 --workers \"$API_GATEWAY_WORKERS\""]
+CMD ["sh", "-c", "rm -rf \"$PROMETHEUS_MULTIPROC_DIR\" && mkdir -p \"$PROMETHEUS_MULTIPROC_DIR\" && exec uvicorn main:app --host 0.0.0.0 --port 8000 --workers \"${API_GATEWAY_WORKERS:?the deployment derives it: scripts/host-memory.py, ADR-0050 dec 9}\""]

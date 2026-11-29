@@ -44,11 +44,11 @@ USER 10001
 # each scrape reads one worker's counters. Emptied at start so a restart drops stale files; also
 # created above, so importing the app outside this CMD (smoke tests) finds it.
 ENV PROMETHEUS_MULTIPROC_DIR=/tmp/prometheus-multiproc
-ENV INGESTION_WORKERS=1
+# INGESTION_WORKERS, the uvicorn worker count, is the deployment's (ADR-0050 dec 9): the image sets none.
 # No access log: it is a line per reading through the service and the log pipeline, and request counts,
 # statuses and latency are the /metrics histogram. Errors are still logged.
 # The commit this image is built from, reported as industryflow_build_info (ADR-0016 dec 8). Last, so
 # a new commit rebuilds no earlier layer.
 ARG INDUSTRYFLOW_REVISION=unknown
 ENV INDUSTRYFLOW_REVISION=${INDUSTRYFLOW_REVISION}
-CMD ["sh", "-c", "rm -rf \"$PROMETHEUS_MULTIPROC_DIR\" && mkdir -p \"$PROMETHEUS_MULTIPROC_DIR\" && exec uvicorn main:app --host 0.0.0.0 --port 8003 --workers \"$INGESTION_WORKERS\" --no-access-log"]
+CMD ["sh", "-c", "rm -rf \"$PROMETHEUS_MULTIPROC_DIR\" && mkdir -p \"$PROMETHEUS_MULTIPROC_DIR\" && exec uvicorn main:app --host 0.0.0.0 --port 8003 --workers \"${INGESTION_WORKERS:?the deployment derives it: scripts/host-memory.py, ADR-0050 dec 9}\" --no-access-log"]

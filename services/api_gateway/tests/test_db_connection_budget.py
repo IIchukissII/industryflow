@@ -8,11 +8,14 @@ The gateway's database footprint fits its role's CONNECTION LIMIT, in every ship
 Every uvicorn worker holds its own pool, so the most connections api_gateway_user can open is
 replicas x workers x (pool size + overflow). Postgres refuses the excess with "too many
 connections for role" (an outage under load, not an error at deploy). This reads both sides from
-the artifacts that set them: the role limit from the init script, and the compose and Helm
-defaults (with the Dockerfile and Settings fallbacks behind them).
+the artifacts that set them: the role limit from the init script, the worker count the budget
+derives (scripts/host-memory.py, ADR-0050 dec 9; its most on any host, at the highest rate measured),
+and the compose and Helm pool defaults (with the Settings fallbacks behind them).
 """
+import importlib.util
 import os
 import re
+import tomllib
 
 import pytest
 import yaml
@@ -37,12 +40,17 @@ def _role_limit() -> int:
     return int(m.group(1))
 
 
-def _dockerfile_workers() -> int:
+def _most_workers() -> int:
+    """The most workers the budget gives the gateway on any host: its count at the highest rate measured,
+    above which no capacity is derived. The image sets none; its CMD takes the deployment's."""
     dockerfile = _read("services", "api_gateway", "Dockerfile")
-    assert '--workers \\"$API_GATEWAY_WORKERS\\"' in dockerfile, "CMD must take workers from the env"
-    m = re.search(r"^ENV API_GATEWAY_WORKERS=(\d+)$", dockerfile, re.M)
-    assert m, "Dockerfile must default API_GATEWAY_WORKERS"
-    return int(m.group(1))
+    assert '--workers \\"${API_GATEWAY_WORKERS:?' in dockerfile, "CMD must take workers from the env"
+    assert not re.search(r"^ENV API_GATEWAY_WORKERS=", dockerfile, re.M), "the image must not choose the count"
+    spec = importlib.util.spec_from_file_location("host_memory", os.path.join(REPO, "scripts", "host-memory.py"))
+    host_memory = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(host_memory)
+    need = tomllib.loads(_read("deploy", "host-memory.toml"))
+    return int(host_memory.processes(need, int(need["reference"]["readings_per_second"]))["API_GATEWAY_WORKERS"])
 
 
 def _settings_default(name: str) -> int:
@@ -77,7 +85,8 @@ def test_compose_default_fits_the_role_limit():
     # A command override would bypass API_GATEWAY_WORKERS (it once pinned --workers by hand).
     assert "command" not in gw, "api-gateway must run the image CMD so API_GATEWAY_WORKERS applies"
     env = gw["environment"]
-    workers = _compose_value(env, "API_GATEWAY_WORKERS", _dockerfile_workers())
+    assert env["API_GATEWAY_WORKERS"] == "${API_GATEWAY_WORKERS:?run scripts/host-memory.py}"
+    workers = _most_workers()
     per_worker = (_compose_value(env, "API_GATEWAY_DB_POOL_SIZE", _settings_default("API_GATEWAY_DB_POOL_SIZE"))
                   + _compose_value(env, "API_GATEWAY_DB_MAX_OVERFLOW", _settings_default("API_GATEWAY_DB_MAX_OVERFLOW")))
     replicas = 1  # one api-gateway container (fixed container_name)
@@ -90,7 +99,9 @@ def test_helm_default_fits_the_role_limit_at_full_scale_out():
     config = values["config"]
     # Worst case: HPA is one flag away, so count its ceiling whether or not it is on.
     replicas = max(int(app.get("replicas", 1)), int((app.get("hpa") or {}).get("maxReplicas", 0)))
-    workers = int(config.get("API_GATEWAY_WORKERS", _dockerfile_workers()))
+    assert "API_GATEWAY_WORKERS" not in config and "API_GATEWAY_WORKERS" in app["processEnv"]
+    workers = int(values["measuredResources"]["processes"]["API_GATEWAY_WORKERS"])
+    assert workers == _most_workers()
     per_worker = (int(config.get("API_GATEWAY_DB_POOL_SIZE", _settings_default("API_GATEWAY_DB_POOL_SIZE")))
                   + int(config.get("API_GATEWAY_DB_MAX_OVERFLOW", _settings_default("API_GATEWAY_DB_MAX_OVERFLOW"))))
     assert replicas * workers * per_worker <= _role_limit() - ADMIN_HEADROOM
