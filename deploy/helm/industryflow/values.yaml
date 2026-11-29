@@ -988,38 +988,38 @@ notebookHub:
 # >>> measured resources (scripts/host-memory.py --helm; do not edit) >>>
 measuredResources:
   services:
-    alert-service-detector: { requests: { memory: 69Mi }, limits: { memory: 116Mi } }
-    api-gateway: { requests: { memory: 213Mi }, limits: { memory: 400Mi } }
-    frontend: { requests: { memory: 23Mi }, limits: { memory: 27Mi } }
-    ingestion-service: { requests: { memory: 134Mi }, limits: { memory: 252Mi } }
-    kafka: { requests: { memory: 646Mi }, limits: { memory: 822Mi } }
-    kafka-exporter: { requests: { memory: 33Mi }, limits: { memory: 33Mi } }
-    minio: { requests: { memory: 387Mi }, limits: { memory: 407Mi } }
-    ml-service-api: { requests: { memory: 609Mi }, limits: { memory: 1233Mi } }
-    mlflow: { requests: { memory: 122Mi }, limits: { memory: 510Mi } }
-    notebook-cold-broker: { requests: { memory: 18Mi }, limits: { memory: 152Mi } }
-    notebook-hub: { requests: { memory: 180Mi }, limits: { memory: 411Mi } }
-    notebook-sql-proxy: { requests: { memory: 32Mi }, limits: { memory: 56Mi } }
+    alert-service-detector: { requests: { memory: 68Mi }, limits: { memory: 135Mi } }
+    api-gateway: { requests: { memory: 182Mi }, limits: { memory: 254Mi } }
+    frontend: { requests: { memory: 22Mi }, limits: { memory: 28Mi } }
+    ingestion-service: { requests: { memory: 79Mi }, limits: { memory: 140Mi } }
+    kafka: { requests: { memory: 557Mi }, limits: { memory: 985Mi } }
+    kafka-exporter: { requests: { memory: 34Mi }, limits: { memory: 37Mi } }
+    minio: { requests: { memory: 407Mi }, limits: { memory: 488Mi } }
+    ml-service-api: { requests: { memory: 387Mi }, limits: { memory: 882Mi } }
+    mlflow: { requests: { memory: 122Mi }, limits: { memory: 542Mi } }
+    notebook-cold-broker: { requests: { memory: 18Mi }, limits: { memory: 147Mi } }
+    notebook-hub: { requests: { memory: 227Mi }, limits: { memory: 464Mi } }
+    notebook-sql-proxy: { requests: { memory: 32Mi }, limits: { memory: 58Mi } }
     notebook-sso: { requests: { memory: 16Mi }, limits: { memory: 20Mi } }
-    notebook-tracking-gateway: { requests: { memory: 50Mi }, limits: { memory: 129Mi } }
-    ops-agent: { requests: { memory: 108Mi }, limits: { memory: 241Mi } }
-    postgres-exporter: { requests: { memory: 36Mi }, limits: { memory: 36Mi } }
-    quota-redis: { requests: { memory: 18Mi }, limits: { memory: 20Mi } }
-    redis: { requests: { memory: 20Mi }, limits: { memory: 21Mi } }
-    redis-exporter: { requests: { memory: 29Mi }, limits: { memory: 31Mi } }
-    spark-aggregations: { requests: { memory: 1194Mi }, limits: { memory: 1704Mi } }
-    spark-streaming: { requests: { memory: 1209Mi }, limits: { memory: 1737Mi } }
-    timescaledb: { requests: { memory: 319Mi }, limits: { memory: 371Mi } }
-    zookeeper: { requests: { memory: 61Mi }, limits: { memory: 111Mi } }
+    notebook-tracking-gateway: { requests: { memory: 51Mi }, limits: { memory: 159Mi } }
+    ops-agent: { requests: { memory: 111Mi }, limits: { memory: 285Mi } }
+    postgres-exporter: { requests: { memory: 38Mi }, limits: { memory: 42Mi } }
+    quota-redis: { requests: { memory: 18Mi }, limits: { memory: 21Mi } }
+    redis: { requests: { memory: 20Mi }, limits: { memory: 22Mi } }
+    redis-exporter: { requests: { memory: 31Mi }, limits: { memory: 34Mi } }
+    spark-aggregations: { requests: { memory: 1131Mi }, limits: { memory: 1561Mi } }
+    spark-streaming: { requests: { memory: 1202Mi }, limits: { memory: 1594Mi } }
+    timescaledb: { requests: { memory: 400Mi }, limits: { memory: 469Mi } }
+    zookeeper: { requests: { memory: 50Mi }, limits: { memory: 129Mi } }
   heaps:
     ZOOKEEPER_HEAP_OPTS: "-Xms64m -Xmx64m"
     KAFKA_HEAP_OPTS: "-Xms377m -Xmx377m"
     REDIS_MAXMEMORY: "10mb"
     QUOTA_REDIS_MAXMEMORY: "9mb"
-    SPARK_STREAMING_DRIVER_MEMORY: "452m"
-    SPARK_AGGREGATIONS_DRIVER_MEMORY: "600m"
-    POSTGRES_SHARED_BUFFERS: "105MB"
-    POSTGRES_MAINTENANCE_WORK_MEM: "35MB"
+    SPARK_STREAMING_DRIVER_MEMORY: "466m"
+    SPARK_AGGREGATIONS_DRIVER_MEMORY: "466m"
+    POSTGRES_SHARED_BUFFERS: "132MB"
+    POSTGRES_MAINTENANCE_WORK_MEM: "44MB"
     POSTGRES_EFFECTIVE_CACHE_SIZE: "379MB"
   notebookGuarantees:
     authoring: 627Mi

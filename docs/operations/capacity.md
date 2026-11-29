@@ -64,25 +64,26 @@ path keeps its latency, and Kafka holds what Spark has not processed yet.
 ## Memory
 
 The platform's need, the source of `deploy/host-memory.toml` (manual: Getting started, Resource budget).
-Measured 2026-11-26 on the 8 GB node (7 765 MiB, 8 191 MiB swap), every container under a 4 GiB memory
-limit and an 8 GiB memory-and-swap limit, so what is measured is the need and not a limit. Every
-container's untouched pages were reclaimed once before the windows, so a page counts as resident only
-when a window uses it.
+Measured 2026-11-29 on the 8 GB node (7 765 MiB, 8 191 MiB swap) in six runs by the steps
+[below](#measure-the-need), every container under a 4 GiB memory limit and an 8 GiB memory-and-swap limit,
+so what is measured is the need and not a limit. Every container's untouched pages were reclaimed once
+before the windows, so a page counts as resident only when a window uses it. Each service's need is its
+highest resident and cold part over the runs measured with its current software and
+[processes](#a-services-processes): runs 7–9 for `api-gateway`, `ingestion-service` and `ml-service-api`,
+runs 1–3 and 7–9 for every other service.
 
-| Window | Load | Device p95 | Resident (all services) | Errors |
-|---|---|---|---|---|
-| Rest | none | | 4 106 MiB | |
-| 250/s | 300 s | 30 ms | 4 627 MiB | 0 beyond the tenant's own cap |
-| 500/s | 300 s | 2–3 s, while the ingest path brings its pages back from swap | 4 816 MiB | 2.4% |
-| Journeys | each profile's [session journey](#a-notebook-session), then `scripts/box-e2e.sh` (40 passed), 250/s beside them, 23 min | | 6 025 MiB | 0 beyond the tenant's own cap |
-| Start | every service recreated, sampled each second, 7 min | | | |
+| Window | Load | Device p95 | Errors |
+|---|---|---|---|
+| Rest | none, 5 min | | |
+| 500/s | 4 × 125/s, 290 s | 6.3–7.4 s, while the ingest path brings its pages back from swap; 413–463/s achieved | 2–7% refused by the tenant's own cap (429) |
+| Journeys | each profile's [session journey](#a-notebook-session), then `scripts/box-e2e.sh` (40 passed in each run), 250/s beside them, 20–22 min | 26–54 ms per 290 s; with one ingest process 75–242 ms during the authoring journey, and 1–5 s in run 9's last 10 s, while the measurement's full collections ran in both Spark jobs | refused by the tenant's own cap; connections cut when the generator stopped |
+| Start | every service recreated, sampled each second, 5 min | | |
 
-A service's need is its peak over the rest, the reference rate and the journeys, so the journeys decide
-it: 6 072 MiB resident and 3 220 MiB cold over every service at 250/s, 6 077 and 3 219 at 500/s, the
-reference rate. The platform's budget, with the headroom, the margins, the probes and the reserve, was
-7 824 MiB of memory at that measurement ([the JVMs' heaps](#the-jvms-heaps) for the current one); with one
-authoring session's guarantee, more than the 8 GB node has, its floor (ADR-0050 dec 6). Every service's resident and cold need, the sessions, the reserve and the probe are
-recorded in `deploy/host-memory.toml`, each with its measurement; this page holds how they are measured.
+The platform's limits hold 6 282 MiB of memory and 9 921 MiB of memory and swap, with the headroom, the
+margins and the probes; with the reserve (759 MiB) and one authoring session's guarantee (627 MiB) the
+8 GB node keeps 97 MiB, so it holds its floor (ADR-0050 dec 6), and the notebook pool is 724 MiB, one
+session. Every service's resident and cold need, the sessions, the reserve and the probe are recorded in
+`deploy/host-memory.toml`, each with its measurement; this page holds how they are measured.
 
 | Part | Counted from cgroup v2 | Must sit in |
 |---|---|---|
@@ -90,15 +91,20 @@ recorded in `deploy/host-memory.toml`, each with its measurement; this page hold
 | Cold | peak of resident + `memory.swap.current` over the windows and the start, less the resident peak | Swap |
 
 Without the reclaim, a host with memory to spare leaves untouched pages in place, and they read as
-resident: the same run measured 7 641 MiB resident. A start touches every page once and is over in
-seconds: its peak counts toward what a service may hold (memory and swap), not toward what it keeps in
-memory. Sampled every 10 s, a start's peak is missed: the start is sampled each second.
+resident. A start touches every page once and is over in seconds: its peak counts toward what a service
+may hold (memory and swap), not toward what it keeps in memory. Sampled every 10 s, a start's peak is
+missed: the start is sampled each second.
 
-Load raises the resident need by about 0.7 GB between rest and 500/s, most of it in the two Spark jobs.
-The journeys raise it by 1.4 GB more: `ml-service-api` (+528 MiB, training and inference), `timescaledb`
-(+195 MiB), `notebook-hub`, `mlflow`, `ops-agent` and `prometheus`; so the need always includes them.
-Outside the containers: Docker, containerd and the kernel's memory outside every cgroup, and the backup
-as the one-shot job beside the platform.
+The journeys decide most services' need: `ml-service-api` (training and inference), `timescaledb`,
+`notebook-hub`, `mlflow`, `ops-agent` and `prometheus` grow on them, not with the rate. Outside the
+containers: Docker, containerd and the kernel's memory outside every cgroup, and the backup as the one-shot
+job beside the platform.
+
+| Change since 2026-11-28 | Resident | Cold |
+|---|---|---|
+| Spark images with the AWS SDK bundle trimmed to the S3 client and its runtime; both jobs on the serial collector, the heap at Spark's least ([heaps](#the-jvms-heaps)) | `spark-streaming` −6, `spark-aggregations` −58 | −124, −72 |
+| Grafana without the data source plugins it does not provision | −191 | −20 |
+| One process each in `api-gateway`, `ingestion-service`, `ml-service-api` ([processes](#a-services-processes)) | −28, −55, −202 | −105, −52, −117 |
 
 A healthcheck that runs Python starts an interpreter in the container every interval, too short for the
 sampler: it is measured on its own, as `docker exec <container> python -c "import resource, urllib.request;
@@ -109,38 +115,55 @@ print(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024)"` (MiB).
 A JVM's heap is its live set times the collector's headroom (`deploy/host-memory.toml`, `heap_headroom`),
 at least the software's floor; its resident and cold need hold for that heap only (`measured_heap_mib`).
 The live set is the total of `jcmd <pid> GC.class_histogram` (a full collection first) at the end of the
-reference load. Re-measured 2026-11-28 on the 8 GB node by the steps below, the other services keeping
-their 2026-11-26 need; the two Spark images with two malloc arenas (`MALLOC_ARENA_MAX`), which hold the
-measurement writer about 230 MiB and the aggregations about 70 MiB smaller at the same rate and latency.
+reference load, the highest over the runs. Like any collector, the serial one grows the heap to `-Xmx`
+before a full collection, so a Spark job's resident part counts the heap it had not yet committed at the
+end of the journeys (its `-Xmx` less `jcmd <pid> GC.heap_info`'s generations). Spark refuses a usable heap
+under 1.5 × its 300 MiB reserve, and the serial collector's usable heap is `-Xmx` less one survivor space:
+Spark's least `-Xmx` is 466 MiB. The two Spark images run with two malloc arenas (`MALLOC_ARENA_MAX`).
 
-| Service | Live set | Heap | Resident | Cold |
-|---|---|---|---|---|
-| zookeeper | 9 MiB | 64 MiB (floor) | 45 MiB | 46 MiB |
-| kafka | 151 MiB | 377 MiB | 588 MiB | 160 MiB |
-| spark-streaming | 181 MiB | 452 MiB | 1 082 MiB | 480 MiB |
-| spark-aggregations | 240 MiB | 600 MiB (Spark's floor: 450) | 1 069 MiB | 463 MiB |
+| Service | Live set | Heap | Resident | Cold | Measured |
+|---|---|---|---|---|---|
+| zookeeper | 9 MiB | 64 MiB (floor) | 34 MiB | 72 MiB | heap 2026-11-28, need 2026-11-29 |
+| kafka | 151 MiB | 377 MiB | 507 MiB | 389 MiB | heap 2026-11-28, need 2026-11-29 |
+| spark-streaming | 106 MiB | 466 MiB (Spark's floor) | 1 076 MiB | 356 MiB | 2026-11-29 |
+| spark-aggregations | 156 MiB | 466 MiB (Spark's floor) | 1 011 MiB | 391 MiB | 2026-11-29 |
 
-| Window | Load | Device p95 | Errors |
+Spark's resident need beyond its heap is its classes (metaspace about 210 MiB), compiled code and threads.
+
+### A service's processes
+
+A service that runs its work in processes of its software (`mlflow`, `api-gateway`, `ingestion-service`,
+`ml-service-api`) runs as many as its measured processor time fills with the headroom, at least one
+(ADR-0050 dec 9): the time at the reference rate, scaled to the deployment's ingest capacity, or its
+highest minute on the journeys, whichever is larger. Each process holds its own copy of the software, so
+the need holds for the count it was measured with (`measured_processes`). Processor time is cAdvisor's
+`container_cpu_usage_seconds_total` in the platform's Prometheus: its rate over the 500/s window, and the
+highest 1-minute rate over the journeys, each the highest over the runs.
+
+| Service | At 500/s | Highest minute on the journeys | Processes |
 |---|---|---|---|
-| Rest | none | | |
-| 500/s | 370 s | about 7 s, about 410/s achieved | 0 |
-| Journeys | `scripts/box-e2e.sh`, 250/s beside them: 38 passed, 2 refused readings by an override above the capacity (ADR-0049 dec 14) and passed again without it | 30 ms | 0 beyond the tenant's own cap |
+| `ingestion-service` | 0.72 | 0.60 | 1 |
+| `api-gateway` | 0.02 | 0.27 | 1 |
+| `ml-service-api` | 0.01 | 0.16 | 1 |
+| `mlflow` | 0.01 | 0.04 | 1 |
 
-The four services' resident need falls 263 MiB (Spark −567, Kafka +291, ZooKeeper +13): the platform's
-budget is 7 549 MiB of memory (5 814 MiB resident, 3 307 MiB cold, with the headroom, the margins, the
-probes and the reserve), with one authoring session's guarantee still 411 MiB more than the 8 GB node has. Spark's resident
-need beyond its heap is its classes (metaspace about 210 MiB), compiled code and threads; both Spark jobs
-run G1, which grows the heap to its ceiling.
+`ml-service-api`'s database pool is per process: processes × the pool's 4 connections stay within its
+role's 10. No capacity above the reference rate is derived (ADR-0050 Deferred), so a host with more
+processors keeps these counts until a higher rate is measured.
 
 ### Measure the need
 
+Three runs at least, each from a start; each part's highest over the runs is the need.
+
 | Step | Command |
 |---|---|
-| Loose limits (keeps the heaps) | `python3 scripts/host-memory.py`, then in the block set every `*_MEM_LIMIT` to `4096m`, every `*_MEMSWAP_LIMIT` to `8192m` (a memory-and-swap limit equal to the memory limit allows no swap: the cold pages stay in memory and the host thrashes) and `NOTEBOOK_MEMORY_SHARE_MIB` to one that admits the journeys' sessions; `docker compose` with every profile the host runs (`--profile notebooks --profile ops-agent`) `up -d`; check each container's `HostConfig.Memory` and `HostConfig.MemorySwap` |
+| Loose limits (keeps the heaps and the processes) | `python3 scripts/host-memory.py`, then in the block set every `*_MEM_LIMIT` to `4096m`, every `*_MEMSWAP_LIMIT` to `8192m` (a memory-and-swap limit equal to the memory limit allows no swap: the cold pages stay in memory and the host thrashes) and `NOTEBOOK_MEMORY_SHARE_MIB` to one that admits the journeys' sessions; `docker compose` with every profile the host runs (`--profile notebooks --profile ops-agent`) `up -d`; check each container's `HostConfig.Memory` and `HostConfig.MemorySwap` |
+| Start | a sampler at 1 s (`bash tests/performance/sample_memory.sh <log> 1 &`), then `up -d --force-recreate` of every long-running service; 5 min |
 | Start the sampler (Docker host) | `bash tests/performance/sample_memory.sh /tmp/memory.log &` |
 | Reclaim | as root, for every container: `echo 8G > /sys/fs/cgroup/system.slice/docker-<id>.scope/memory.reclaim` (an I/O error means it reclaimed less than asked); the windows start after it |
-| Windows | rest 5 min; the reference rate for 5 min ([reproduce](#reproduce)); each profile's [session journey](#a-notebook-session), its sessions stopped, then `scripts/box-e2e.sh`, with ingest beside them (sessions left running take the share the suite's own need) |
-| Start | before the reclaim: a second sampler at 1 s (`sample_memory.sh <log> 1`), then `up -d --force-recreate` of every long-running service; 5 min |
+| Windows | rest 5 min; the reference rate for 5 min ([reproduce](#reproduce)); each profile's [session journey](#a-notebook-session), its sessions stopped and its users deleted, then `scripts/box-e2e.sh` on a clean checkout of the measured commit, with 250/s beside them (sessions left running take the share the suite's own need) |
+| Live sets and heaps | after the reference rate and after the journeys, in each JVM: `jcmd 1 GC.class_histogram` (its total) and `jcmd 1 GC.heap_info` (its generations' committed total) |
+| Processor time | in Prometheus, `sum by (name) (rate(container_cpu_usage_seconds_total{name=~"industryflow-.*"}[<500/s window>]))` at the window's end, and `max_over_time((sum by (name) (rate(container_cpu_usage_seconds_total[1m])))[<journeys>:15s])` at theirs |
 | The need's lines | `python3 tests/performance/memory_need.py <logs joined> <start>:<end> … --start <start>:<end> --readings-per-second <rate> --host-mib <MemTotal MiB>` |
 | Restore | `python3 scripts/host-memory.py`; the same `up -d` |
 
@@ -175,7 +198,7 @@ the session may hold, not toward what it keeps in memory.
 | Option | Effect |
 |---|---|
 | More cores on the host | Raises the CPU ceiling; the ingest path and Spark scale with cores |
-| More memory | The platform needs 7 549 MiB of memory; what a host has beyond it is the notebook pool ([memory](#memory)), which a session needs 627 MiB of (authoring) or 72 (analytics) to start: a 9 GB host about 1.7 GB, a 12 GB host about 4.7 GB. A session may grow into the whole pool, so a larger host gives the sessions more room and room for more of them. With enough swap, the platform's own need does not grow with the host |
+| More memory | The platform needs 7 041 MiB of memory with the reserve; what a host has beyond it is the notebook pool ([memory](#memory)), which a session needs 627 MiB of (authoring) or 67 (analytics) to start: the 8 GB node 724 MiB, a 9 GB host about 2.2 GB, a 12 GB host about 5.2 GB. A session may grow into the whole pool, so a larger host gives the sessions more room and room for more of them. With enough swap, the platform's own need does not grow with the host |
 | Kubernetes (ADR-0009) | Ingestion, edge and Spark scale out (ADR-0009) |
 
 ## Reproduce
