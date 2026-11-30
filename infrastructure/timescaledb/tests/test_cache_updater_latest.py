@@ -21,6 +21,7 @@ import uuid
 import pytest
 
 psycopg2 = pytest.importorskip("psycopg2")
+tenancy = pytest.importorskip("industryflow_contracts.tenancy")
 
 import service_sql  # noqa: E402
 from industryflow_contracts import testing  # noqa: E402
@@ -58,7 +59,6 @@ def tenant():
     company_id = uuid.uuid4()
     cur.execute("SELECT create_tenant_schema(%s, %s)", (str(company_id), f"test-{company_id}"))
     schema = cur.fetchone()[0]
-    suffix = str(company_id).replace("-", "_")
     cur.execute(f'INSERT INTO "{schema}".equipment (equipment_type, name, sensor_count) '
                 "VALUES ('pump', 'p1', 4) RETURNING equipment_id")
     equipment = cur.fetchone()[0]
@@ -78,9 +78,9 @@ def tenant():
     try:
         yield schema, sensors
     finally:
-        cur.execute(testing.drop_tenant_schema_sql(f'{schema}'))
-        cur.execute(f'DROP ROLE IF EXISTS "tenant_sqlproxy_{suffix}"')
-        cur.execute(f'DROP ROLE IF EXISTS "tenant_reader_{suffix}"')
+        cur.execute(testing.drop_tenant_schema_sql(schema))
+        cur.execute(f'DROP ROLE IF EXISTS "{tenancy.sql_login_name(company_id)}"')
+        cur.execute(f'DROP ROLE IF EXISTS "{tenancy.reader_role_name(company_id)}"')
         conn.close()
 
 
@@ -101,15 +101,10 @@ def test_the_latest_readings_are_read_by_one_index_probe_per_sensor(tenant):
     """A SkipScan over the (sensor_id, time DESC) index, no sort and no scan of the hour: the rows read
     are one per sensor, not the 80 000 of the hour."""
     schema, _ = tenant
-    conn = _connect()
-    try:
-        with conn, conn.cursor() as cur:
-            cur.execute(f'SET LOCAL ROLE "{GATEWAY}"')
-            cur.execute("EXPLAIN (ANALYZE, FORMAT JSON) " + TEMPLATE.format(schema=schema))
-            [(raw,)] = cur.fetchall()
-            [plan] = json.loads(raw) if isinstance(raw, str) else raw
-    finally:
-        conn.close()
+    sql = "EXPLAIN (ANALYZE, FORMAT JSON) " + TEMPLATE.format(schema=schema)
+    [row] = service_sql.run(service_sql.statement(UPDATER, "LATEST_READINGS", sql), role=GATEWAY)
+    [raw] = row.values()
+    [plan] = json.loads(raw) if isinstance(raw, str) else raw
     nodes = list(_plan_nodes(plan["Plan"]))
     assert any(n.get("Custom Plan Provider") == "SkipScan" for n in nodes), json.dumps(plan["Plan"], indent=1)
     assert not any(n["Node Type"] == "Sort" for n in nodes)

@@ -18,17 +18,16 @@ from messaging.redis_client import redis_client
 ACTIVE_TENANTS_SELECT = text("SELECT company_id FROM public.companies WHERE is_active")
 
 # Each sensor's latest reading of the last hour: TimescaleDB's SkipScan reads the DISTINCT ON from the
-# (sensor_id, time DESC) index, one probe per sensor, whatever the rate. Every reading's sensor is
-# registered (its foreign key cascades a sensor's delete). A lateral probe per registered sensor read
-# every row of the hour for a sensor without one: for a sensor parameter the planner orders by the time
-# index and filters.
+# (sensor_id, time DESC) index, one probe per sensor, whatever the rate, so every sensor read in the hour
+# is cached and no row limit cuts one off. Every reading's sensor is registered (its foreign key
+# cascades a sensor's delete). A lateral probe per registered sensor read every row of the hour for a
+# sensor without one: for a sensor parameter the planner orders by the time index and filters.
 LATEST_READINGS = """
     SELECT DISTINCT ON (sensor_id)
         time, sensor_id, equipment_id, site_id, value, unit, quality_code
     FROM "{schema}".sensor_measurements
     WHERE time > NOW() - INTERVAL '1 hour'
     ORDER BY sensor_id, time DESC
-    LIMIT 1000
 """
 
 
