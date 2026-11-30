@@ -45,6 +45,13 @@ spec:
           ports:
             - name: client
               containerPort: 2181
+          # Its client port accepts, as Compose's check does; the kubelet's connection runs nothing in it.
+          livenessProbe:
+            tcpSocket: { port: client }
+            initialDelaySeconds: 20
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 3
           env:
             - name: ZOOKEEPER_CLIENT_PORT
               value: "2181"
@@ -112,6 +119,21 @@ spec:
           ports:
             - name: broker
               containerPort: 9092
+          # The broker answers an ApiVersions request with error code 0, with no JVM started in its container;
+          # its measured part is in the limits (deploy/host-memory.toml [chart] exec_probes).
+          livenessProbe:
+            exec:
+              command:
+                - bash
+                - -c
+                - >-
+                  exec 3<>/dev/tcp/127.0.0.1/9092 &&
+                  printf '\x00\x00\x00\x0c\x00\x12\x00\x00\x00\x00\x00\x01\x00\x02hc' >&3 &&
+                  r=$(od -An -tx1 -N10 <&3) && [[ ${r// /} == ????????000000010000 ]]
+            initialDelaySeconds: 60
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 3
           env:
             - name: KAFKA_BROKER_ID
               value: "1"

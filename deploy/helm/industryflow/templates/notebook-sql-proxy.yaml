@@ -76,6 +76,22 @@ spec:
           ports:
             - name: pgwire
               containerPort: {{ .Values.notebookHub.sqlProxy.port }}
+          # A Postgres SSLRequest answered with the proxy's one-byte refusal: its accept loop serves,
+          # which a TCP probe the kernel completes would not show. Runs in the container, so its
+          # measured part is in the limits (deploy/host-memory.toml [chart] exec_probes).
+          livenessProbe:
+            exec:
+              command:
+                - bash
+                - -c
+                - >-
+                  exec 3<>/dev/tcp/127.0.0.1/{{ .Values.notebookHub.sqlProxy.port }} &&
+                  printf '\x00\x00\x00\x08\x04\xd2\x16\x2f' >&3 &&
+                  read -r -n1 reply <&3 && [[ $reply == N ]]
+            initialDelaySeconds: 20
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 3
           env:
             - name: SQL_PROXY_HOST
               value: "0.0.0.0"

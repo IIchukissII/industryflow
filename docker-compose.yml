@@ -118,7 +118,9 @@ services:
     volumes:
       - kafka-data:/var/lib/kafka/data
     healthcheck:
-      test: ["CMD", "kafka-topics", "--bootstrap-server", "localhost:9092", "--list"]
+      # The broker answers an ApiVersions request with error code 0: a request served, as a client's would
+      # be, with no JVM started in the broker's container (its probe is in the budget, ADR-0050 dec 3).
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/9092 && printf '\\x00\\x00\\x00\\x0c\\x00\\x12\\x00\\x00\\x00\\x00\\x00\\x01\\x00\\x02hc' >&3 && r=$$(od -An -tx1 -N10 <&3) && [[ $${r// /} == ????????000000010000 ]]"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -1189,6 +1191,13 @@ services:
         # Resolves only on the platform network: chp's bind address (HUB_PUBLIC_URL).
         aliases: [notebook-hub-public]
       notebook-kernels: {}
+    healthcheck:
+      # The hub's own API answers JupyterHub's unauthenticated health route.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8081 && printf 'GET %s HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' \"$${NOTEBOOK_BASE_URL}hub/health\" >&3 && read -r status <&3 && [[ $$status == *' 200 '* ]]"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
     restart: unless-stopped
     mem_limit: ${NOTEBOOK_HUB_MEM_LIMIT:?run scripts/host-memory.py}
     memswap_limit: ${NOTEBOOK_HUB_MEMSWAP_LIMIT:?run scripts/host-memory.py}
@@ -1245,6 +1254,14 @@ services:
     networks:
       - industryflow-network
       - notebook-kernels
+    healthcheck:
+      # The proxy answers a Postgres SSLRequest with its one-byte refusal: its accept loop serves, and the
+      # connection closes before any handle is presented, so nothing is recorded.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/6432 && printf '\\x00\\x00\\x00\\x08\\x04\\xd2\\x16\\x2f' >&3 && read -r -n1 reply <&3 && [[ $$reply == N ]]"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
     restart: unless-stopped
     mem_limit: ${NOTEBOOK_SQL_PROXY_MEM_LIMIT:?run scripts/host-memory.py}
     memswap_limit: ${NOTEBOOK_SQL_PROXY_MEMSWAP_LIMIT:?run scripts/host-memory.py}
@@ -1296,6 +1313,12 @@ services:
     networks:
       - industryflow-network
       - notebook-kernels
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/5050 && printf 'GET %s HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' /health >&3 && read -r status <&3 && [[ $$status == *' 200 '* ]]"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
     restart: unless-stopped
     mem_limit: ${NOTEBOOK_TRACKING_GATEWAY_MEM_LIMIT:?run scripts/host-memory.py}
     memswap_limit: ${NOTEBOOK_TRACKING_GATEWAY_MEMSWAP_LIMIT:?run scripts/host-memory.py}
@@ -1328,6 +1351,12 @@ services:
     networks:
       - industryflow-network
       - notebook-kernels
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/5060 && printf 'GET %s HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' /health >&3 && read -r status <&3 && [[ $$status == *' 200 '* ]]"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
     restart: unless-stopped
     mem_limit: ${NOTEBOOK_COLD_BROKER_MEM_LIMIT:?run scripts/host-memory.py}
     memswap_limit: ${NOTEBOOK_COLD_BROKER_MEMSWAP_LIMIT:?run scripts/host-memory.py}
@@ -1358,6 +1387,13 @@ services:
       - api-gateway
     networks:
       - industryflow-network
+    healthcheck:
+      # Its loopback-only health listener (sso-nginx.conf): nginx serves.
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/healthz"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
     restart: unless-stopped
     mem_limit: ${NOTEBOOK_SSO_MEM_LIMIT:?run scripts/host-memory.py}
     memswap_limit: ${NOTEBOOK_SSO_MEMSWAP_LIMIT:?run scripts/host-memory.py}
@@ -1477,6 +1513,13 @@ services:
       - "127.0.0.1:8080:8080"
     networks:
       - industryflow-network
+    # The image's own check, held here so the platform states what watches the service (its cost is in
+    # the budget, ADR-0050 dec 3).
+    healthcheck:
+      test: ["CMD-SHELL", "wget --quiet --tries=1 --spider http://localhost:8080/healthz || exit 1"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
     restart: unless-stopped
     mem_limit: ${CADVISOR_MEM_LIMIT:?run scripts/host-memory.py}
     memswap_limit: ${CADVISOR_MEMSWAP_LIMIT:?run scripts/host-memory.py}

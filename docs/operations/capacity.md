@@ -79,9 +79,9 @@ runs 1–3 and 7–9 for every other service.
 | Journeys | each profile's [session journey](#a-notebook-session), then `scripts/box-e2e.sh` (40 passed in each run), 250/s beside them, 20–22 min | 26–54 ms per 290 s; with one ingest process 75–242 ms during the authoring journey, and 1–5 s in run 9's last 10 s, while the measurement's full collections ran in both Spark jobs | refused by the tenant's own cap; connections cut when the generator stopped |
 | Start | every service recreated, sampled each second, 5 min | | |
 
-The platform's limits hold 6 301 MiB of memory and 9 940 MiB of memory and swap, with the headroom, the
+The platform's limits hold 6 365 MiB of memory and 10 004 MiB of memory and swap, with the headroom, the
 margins and the probes; with the reserve (759 MiB) and one authoring session's guarantee (627 MiB) the
-8 GB node keeps 78 MiB, so it holds its floor (ADR-0050 dec 6), and the notebook pool is 705 MiB, one
+8 GB node keeps 14 MiB, so it holds its floor (ADR-0050 dec 6), and the notebook pool is 641 MiB, one
 session. Every service's resident and cold need, the sessions, the reserve and the probe are recorded in
 `deploy/host-memory.toml`, each with its measurement; this page holds how they are measured.
 
@@ -106,9 +106,29 @@ job beside the platform.
 | Grafana without the data source plugins it does not provision | −191 | −20 |
 | One process each in `api-gateway`, `ingestion-service`, `ml-service-api` ([processes](#a-services-processes)) | −28, −55, −202 | −105, −52, −117 |
 
-A healthcheck that runs Python starts an interpreter in the container every interval, too short for the
-sampler: it is measured on its own, as `docker exec <container> python -c "import resource, urllib.request;
-print(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024)"` (MiB).
+A healthcheck runs in its container every interval, too briefly for the sampler, so each is measured on
+its own and added to its service's limits. A Python probe is one interpreter, measured as `docker exec
+<container> python -c "import resource, urllib.request; print(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+// 1024)"` (MiB). Any other probe is the sum of its processes' peaks (`VmHWM` of each, the probe run 60 times
+in its container), as `probe_mib`:
+
+| Probe | Services | MiB |
+|---|---|---|
+| bash ApiVersions request, `od` | `kafka` | 10 |
+| `nc` | `zookeeper` | 8 |
+| `sh`, `pg_isready` | `timescaledb` | 7 |
+| `sh`, the device CA's check, `openssl` | `device-crl-refresh` | 7 |
+| bash `/dev/tcp` | `minio` | 4 |
+| `redis-cli` | `redis`, `quota-redis` | 3 |
+| bash `/dev/tcp` | `notebook-hub`, `notebook-sql-proxy`, `notebook-tracking-gateway`, `notebook-cold-broker` | 3 |
+| `sh`, `wget` | `grafana`, `frontend`, `cadvisor`; `wget` alone, `notebook-sso` | 2 |
+| `wget` | `prometheus`, `alertmanager` | 1 |
+
+A service without a healthcheck is a Prometheus target, watched by `IndustryFlowTargetDown`. On a cluster a kubelet's
+HTTP or TCP probe runs nothing in the container; an exec probe does, and its part is in the workload's request
+and limit (`[chart] python_probes`, `exec_probes`). No probe starts a
+JVM: `kafka-topics` cost the broker 70 MiB and about 2 s of a processor every 30 s; `kafka`'s need above was
+measured with it.
 
 ### The JVMs' heaps
 
@@ -198,7 +218,7 @@ the session may hold, not toward what it keeps in memory.
 | Option | Effect |
 |---|---|
 | More cores on the host | Raises the CPU ceiling; the ingest path and Spark scale with cores |
-| More memory | The platform needs 7 060 MiB of memory with the reserve; what a host has beyond it is the notebook pool ([memory](#memory)), which a session needs 627 MiB of (authoring) or 67 (analytics) to start: the 8 GB node 705 MiB, a 9 GB host about 2.2 GB, a 12 GB host about 5.2 GB. A session may grow into the whole pool, so a larger host gives the sessions more room and room for more of them. With enough swap, the platform's own need does not grow with the host |
+| More memory | The platform needs 7 124 MiB of memory with the reserve; what a host has beyond it is the notebook pool ([memory](#memory)), which a session needs 627 MiB of (authoring) or 67 (analytics) to start: the 8 GB node 641 MiB, a 9 GB host about 2.2 GB, a 12 GB host about 5.2 GB. A session may grow into the whole pool, so a larger host gives the sessions more room and room for more of them. With enough swap, the platform's own need does not grow with the host |
 | Kubernetes (ADR-0009) | Ingestion, edge and Spark scale out (ADR-0009) |
 
 ## Reproduce
