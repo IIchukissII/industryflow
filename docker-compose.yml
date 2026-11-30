@@ -821,6 +821,13 @@ services:
     networks:
       - ingestion-front
       - ingestion-back
+    # The chart's probe of /health (ADR-0009 dec 6); the interpreter it starts is in the budget (ADR-0050 dec 3).
+    healthcheck:
+      test: [ "CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8003/health').status==200 else 1)" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
     restart: unless-stopped
     mem_limit: ${INGESTION_SERVICE_MEM_LIMIT:?run scripts/host-memory.py}
     memswap_limit: ${INGESTION_SERVICE_MEMSWAP_LIMIT:?run scripts/host-memory.py}
@@ -840,7 +847,8 @@ services:
       # Reloads nginx when the CRL changes (re-sign or revoke), so a new list takes effect.
       - ./services/ingestion_edge/40-crl-reload.sh:/docker-entrypoint.d/40-crl-reload.sh:ro
     depends_on:
-      - ingestion-service
+      ingestion-service:
+        condition: service_healthy
     # industryflow-network: the published port and Prometheus (metrics-only listener, 9003).
     networks:
       - industryflow-network

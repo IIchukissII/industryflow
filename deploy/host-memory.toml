@@ -185,6 +185,7 @@ cold_mib = 6
 [services.ingestion-service]
 resident_mib = 63
 cold_mib = 56
+probe = "python"
 
 [services.ingestion-service.processes]
 var = "INGESTION_WORKERS"

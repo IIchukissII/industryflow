@@ -79,9 +79,9 @@ runs 1–3 and 7–9 for every other service.
 | Journeys | each profile's [session journey](#a-notebook-session), then `scripts/box-e2e.sh` (40 passed in each run), 250/s beside them, 20–22 min | 26–54 ms per 290 s; with one ingest process 75–242 ms during the authoring journey, and 1–5 s in run 9's last 10 s, while the measurement's full collections ran in both Spark jobs | refused by the tenant's own cap; connections cut when the generator stopped |
 | Start | every service recreated, sampled each second, 5 min | | |
 
-The platform's limits hold 6 282 MiB of memory and 9 921 MiB of memory and swap, with the headroom, the
+The platform's limits hold 6 301 MiB of memory and 9 940 MiB of memory and swap, with the headroom, the
 margins and the probes; with the reserve (759 MiB) and one authoring session's guarantee (627 MiB) the
-8 GB node keeps 97 MiB, so it holds its floor (ADR-0050 dec 6), and the notebook pool is 724 MiB, one
+8 GB node keeps 78 MiB, so it holds its floor (ADR-0050 dec 6), and the notebook pool is 705 MiB, one
 session. Every service's resident and cold need, the sessions, the reserve and the probe are recorded in
 `deploy/host-memory.toml`, each with its measurement; this page holds how they are measured.
 
@@ -198,7 +198,7 @@ the session may hold, not toward what it keeps in memory.
 | Option | Effect |
 |---|---|
 | More cores on the host | Raises the CPU ceiling; the ingest path and Spark scale with cores |
-| More memory | The platform needs 7 041 MiB of memory with the reserve; what a host has beyond it is the notebook pool ([memory](#memory)), which a session needs 627 MiB of (authoring) or 67 (analytics) to start: the 8 GB node 724 MiB, a 9 GB host about 2.2 GB, a 12 GB host about 5.2 GB. A session may grow into the whole pool, so a larger host gives the sessions more room and room for more of them. With enough swap, the platform's own need does not grow with the host |
+| More memory | The platform needs 7 060 MiB of memory with the reserve; what a host has beyond it is the notebook pool ([memory](#memory)), which a session needs 627 MiB of (authoring) or 67 (analytics) to start: the 8 GB node 705 MiB, a 9 GB host about 2.2 GB, a 12 GB host about 5.2 GB. A session may grow into the whole pool, so a larger host gives the sessions more room and room for more of them. With enough swap, the platform's own need does not grow with the host |
 | Kubernetes (ADR-0009) | Ingestion, edge and Spark scale out (ADR-0009) |
 
 ## Reproduce
