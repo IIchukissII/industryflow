@@ -73,6 +73,8 @@ services = ["alert-service-detector", "api-gateway", "frontend", "ingestion-serv
             "notebook-sso", "notebook-tracking-gateway", "ops-agent", "postgres-exporter", "quota-redis", "redis",
             "redis-exporter", "spark-aggregations", "spark-streaming", "timescaledb", "zookeeper"]
 python_probes = ["alert-service-detector", "spark-aggregations", "spark-streaming"]
+# Exec probes of another kind the chart runs inside a container: each adds its service's probe_mib.
+exec_probes = ["kafka", "notebook-sql-proxy", "notebook-sso", "quota-redis", "redis", "timescaledb"]
 
 [chart.unmeasured]
 # The ingestion pods' metrics listener: an nginx the chart runs beside each replica; Compose has none.
@@ -80,13 +82,16 @@ python_probes = ["alert-service-detector", "spark-aggregations", "spark-streamin
 # The hub's proxy: on Compose the hub starts it inside its own container, measured with the hub.
 "notebook-proxy/chp" = "measured with notebook-hub on a single host; apart only on a cluster"
 
-# [probe]: a healthcheck that runs Python inside the container (compose or its image) starts an interpreter
-#   every interval, charged to the container; measured as its peak, added to both limits of each service
-#   with probe = "python". A sampler at 10 s catches it only by chance, so it is counted on its own.
+# [probe]: a healthcheck runs inside its container every interval and is charged to it (ADR-0050 dec 3); it
+#   lives too briefly for a sampler to catch, so it is counted on its own, added to both limits of its service:
+#   probe = "python", an interpreter, measured as its peak; probe_mib, any other probe, the summed peaks of
+#   its processes (VmHWM, the probe run 60 times), dated by probe_mib_measured.
 
 [probe]
 python_mib = 19
 measured = 2026-11-25
+# The date of every service's probe_mib.
+probe_mib_measured = 2026-11-30
 
 [sessions.authoring]
 resident_mib = 570
@@ -114,20 +119,24 @@ POSTGRES_EFFECTIVE_CACHE_SIZE = { of = "reserve", fraction = 0.5 }
 [services.zookeeper]
 resident_mib = 34
 cold_mib = 72
+probe_mib = 8
 heap = { kind = "jvm-opts", var = "ZOOKEEPER_HEAP_OPTS", live_mib = 9, min_mib = 64, measured = 2026-11-28, measured_heap_mib = 64 }
 
 [services.kafka]
 resident_mib = 507
 cold_mib = 389
+probe_mib = 10
 heap = { kind = "jvm-opts", var = "KAFKA_HEAP_OPTS", live_mib = 151, min_mib = 64, measured = 2026-11-28, measured_heap_mib = 377 }
 
 [services.timescaledb]
 resident_mib = 364
 cold_mib = 63
+probe_mib = 7
 
 [services.redis]
 resident_mib = 4
 cold_mib = 2
+probe_mib = 3
 # Half its memory: an append-only rewrite forks, and its copy-on-write pages and the client and AOF buffers
 # are not counted in maxmemory, so the store refuses writes before it is stopped (ADR-0015 dec 8).
 heap = { kind = "redis", var = "REDIS_MAXMEMORY", fraction = 0.5 }
@@ -135,12 +144,14 @@ heap = { kind = "redis", var = "REDIS_MAXMEMORY", fraction = 0.5 }
 [services.quota-redis]
 resident_mib = 2
 cold_mib = 3
+probe_mib = 3
 # Half its memory: it evicts the keys nearest their expiry before it is stopped (ADR-0049 dec 4).
 heap = { kind = "redis", var = "QUOTA_REDIS_MAXMEMORY", fraction = 0.5 }
 
 [services.minio]
 resident_mib = 370
 cold_mib = 74
+probe_mib = 4
 
 [services.mlflow]
 resident_mib = 106
@@ -181,6 +192,7 @@ measured = 2026-11-29
 [services.frontend]
 resident_mib = 6
 cold_mib = 6
+probe_mib = 2
 
 [services.ingestion-service]
 resident_mib = 63
@@ -201,6 +213,7 @@ cold_mib = 3
 [services.device-crl-refresh]
 resident_mib = 0
 cold_mib = 7
+probe_mib = 7
 
 [services.alert-service-detector]
 resident_mib = 33
@@ -223,34 +236,41 @@ measured = 2026-11-29
 profile = "notebooks"
 resident_mib = 207
 cold_mib = 215
+probe_mib = 3
 
 [services.notebook-sql-proxy]
 profile = "notebooks"
 resident_mib = 16
 cold_mib = 24
+probe_mib = 3
 
 [services.notebook-tracking-gateway]
 profile = "notebooks"
 resident_mib = 35
 cold_mib = 99
+probe_mib = 3
 
 [services.notebook-cold-broker]
 profile = "notebooks"
 resident_mib = 2
 cold_mib = 118
+probe_mib = 3
 
 [services.notebook-sso]
 profile = "notebooks"
 resident_mib = 0
 cold_mib = 4
+probe_mib = 2
 
 [services.prometheus]
 resident_mib = 232
 cold_mib = 54
+probe_mib = 1
 
 [services.alertmanager]
 resident_mib = 36
 cold_mib = 11
+probe_mib = 1
 
 [services.ops-agent]
 profile = "ops-agent"
@@ -261,6 +281,7 @@ probe = "python"
 [services.cadvisor]
 resident_mib = 46
 cold_mib = 10
+probe_mib = 2
 
 [services.node-exporter]
 resident_mib = 21
@@ -281,6 +302,7 @@ cold_mib = 3
 [services.grafana]
 resident_mib = 226
 cold_mib = 157
+probe_mib = 2
 
 [services.loki]
 resident_mib = 190

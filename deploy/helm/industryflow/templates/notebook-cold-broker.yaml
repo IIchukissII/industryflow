@@ -69,6 +69,12 @@ spec:
           ports:
             - name: http
               containerPort: {{ .Values.notebookHub.coldBroker.port }}
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+            initialDelaySeconds: 20
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 3
           env:
             - name: COLD_BROKER_HOST
               value: "0.0.0.0"

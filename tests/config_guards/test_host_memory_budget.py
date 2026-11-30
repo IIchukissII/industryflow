@@ -68,7 +68,7 @@ def test_every_need_is_a_measurement_and_no_size_is_chosen():
     assert int(ref["readings_per_second"]) > 0 and int(ref["host_mib"]) > 0
     assert isinstance(ref["measured"], datetime.date)
     for name, s in NEED["services"].items():
-        assert set(s) <= {"resident_mib", "cold_mib", "probe", "heap", "processes", "profile"}, name
+        assert set(s) <= {"resident_mib", "cold_mib", "probe", "probe_mib", "heap", "processes", "profile"}, name
         assert int(s["resident_mib"]) >= 0 and int(s["cold_mib"]) >= 0, name
     for name, s in NEED["sessions"].items():
         assert set(s) == {"resident_mib", "cold_mib", "measured"}, name

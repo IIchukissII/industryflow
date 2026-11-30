@@ -116,6 +116,13 @@ spec:
           ports:
             - name: hub
               containerPort: {{ .Values.notebookHub.hub.port }}
+          # The hub's own API answers JupyterHub's unauthenticated health route.
+          livenessProbe:
+            httpGet: { path: {{ printf "%shub/health" .Values.notebookHub.baseUrl | quote }}, port: hub }
+            initialDelaySeconds: 60
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 3
           env:
             # Spawner profile (ADR-0018): Kubernetes runs KubeSpawner. The image also ships
             # DockerSpawner for the compose profile; this selects KubeSpawner here.
@@ -303,6 +310,13 @@ spec:
               containerPort: 8000
             - name: api
               containerPort: 8001
+          # The proxy accepts on its public port; the kubelet's connection runs nothing in it.
+          livenessProbe:
+            tcpSocket: { port: public }
+            initialDelaySeconds: 10
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 3
           resources:
             requests: { cpu: 50m, memory: 64Mi }
             limits: { cpu: 200m, memory: 128Mi }
@@ -397,6 +411,14 @@ data:
         default 0;
         document 1;
     }
+    # The container's liveness probe only: loopback, so nothing off the pod reaches it.
+    server {
+        listen 127.0.0.1:8081;
+        access_log off;
+        location = /healthz { return 200; }
+        location / { return 404; }
+    }
+
     server {
         listen {{ .Values.notebookHub.ssoProxy.port }};
         absolute_redirect off;
@@ -516,6 +538,15 @@ spec:
           ports:
             - name: http
               containerPort: {{ .Values.notebookHub.ssoProxy.port }}
+          # Its loopback-only health listener (the server block below): nginx serves. Runs in the
+          # container, so its measured part is in the limits (deploy/host-memory.toml [chart] exec_probes).
+          livenessProbe:
+            exec:
+              command: [wget, -q, -O, /dev/null, "http://127.0.0.1:8081/healthz"]
+            initialDelaySeconds: 10
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 3
           env:
             - name: NGINX_ENVSUBST_FILTER
               value: "^NOTEBOOK_SSO_PROXY_SECRET$"

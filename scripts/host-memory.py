@@ -161,8 +161,9 @@ def platform_limits(need: dict, swap_mib: int | None = None) -> dict:
     out = {}
     for name, s in need["services"].items():
         res, part = float(s["resident_mib"]), float(s["cold_mib"])
-        # A healthcheck's interpreter runs beside the service, whatever its size (``probe``).
-        probe = probes[s["probe"]] if "probe" in s else 0
+        # A healthcheck runs beside the service, whatever its size: an interpreter (``probe``) or the
+        # measured processes of any other probe (``probe_mib``).
+        probe = probes[s["probe"]] if "probe" in s else int(s.get("probe_mib", 0))
         mem = int(_held(need, res) + part * headroom * (1 - swapped)) + probe
         out[name] = (mem, max(mem, int(_held(need, res) + part * headroom) + probe))
     return out
@@ -282,15 +283,16 @@ def heaps(need: dict, memory: dict, reserve: int) -> dict:
 def chart_resources(need: dict) -> dict:
     """The chart's memory (ADR-0050 dec 7), from the same measurement: for each measured service the chart
     runs, its request, the resident part with its margin, and its limit, the resident and cold parts, since a
-    node gives a workload no swap; a Python probe's interpreter beside both where the chart's probe runs
-    inside the container. Heaps and Postgres settings of the request, as on a single host of its memory
+    node gives a workload no swap; an exec probe's processes beside both where the chart's probe runs
+    inside the container (a Python interpreter, or another probe's measured part). Heaps and Postgres settings of the request, as on a single host of its memory
     limit; and each notebook profile's guarantee."""
     headroom, chart = float(need["headroom"]), need["chart"]
     probe = int(need["probe"]["python_mib"])
     services = {}
     for name in chart["services"]:
         s = need["services"][name]
-        extra = probe if name in chart["python_probes"] else 0
+        extra = probe if name in chart["python_probes"] else (
+            int(s.get("probe_mib", 0)) if name in chart.get("exec_probes", []) else 0)
         held = _held(need, float(s["resident_mib"]))
         services[name] = (int(held) + extra, int(held + float(s["cold_mib"]) * headroom) + extra)
     return {

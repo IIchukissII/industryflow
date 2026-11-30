@@ -75,16 +75,36 @@ def test_every_long_running_container_takes_its_memory_from_the_measurement(rend
     assert left == unmeasured, f"named unmeasured, not rendered: {sorted(unmeasured - left)}"
 
 
-def test_a_python_probe_is_counted_where_the_chart_runs_one(rendered):
-    """A kubelet's HTTP probe runs nothing in the container; an exec probe that runs Python does."""
-    probed = set()
+def test_every_container_is_probed_or_scraped(rendered):
+    """A container the kubelet does not probe is watched by its scrape (a port named metrics, through a
+    ServiceMonitor, whose target-down alert raises it), or nothing watches it."""
+    unwatched = []
     for d in rendered:
         if d.get("kind") in LONG_RUNNING:
             for c in d["spec"]["template"]["spec"]["containers"]:
-                command = " ".join(((c.get("livenessProbe") or {}).get("exec") or {}).get("command", []))
-                if "python" in command:
-                    probed.add(d["metadata"]["name"].removeprefix("if-industryflow-"))
-    assert probed == set(NEED["chart"]["python_probes"])
+                probed = any(c.get(k) for k in ("livenessProbe", "readinessProbe", "startupProbe"))
+                scraped = any(p.get("name") == "metrics" for p in c.get("ports") or [])
+                if not (probed or scraped):
+                    unwatched.append(f'{d["metadata"]["name"]}/{c["name"]}')
+    assert not unwatched, unwatched
+
+
+def test_an_exec_probe_is_counted_where_the_chart_runs_one(rendered):
+    """A kubelet's HTTP or TCP probe runs nothing in the container; an exec probe does, an interpreter
+    (python_probes) or another probe's measured part (exec_probes). Both sides of each list."""
+    python, other = set(), set()
+    for d in rendered:
+        if d.get("kind") in LONG_RUNNING:
+            for c in d["spec"]["template"]["spec"]["containers"]:
+                for kind in ("livenessProbe", "readinessProbe", "startupProbe"):
+                    command = " ".join(((c.get(kind) or {}).get("exec") or {}).get("command", []))
+                    if command:
+                        name = d["metadata"]["name"].removeprefix("if-industryflow-")
+                        (python if "python" in command else other).add(name)
+    assert python == set(NEED["chart"]["python_probes"])
+    assert other == set(NEED["chart"]["exec_probes"])
+    for name in other:
+        assert int(NEED["services"][name]["probe_mib"]) > 0, name
 
 
 def test_the_heaps_are_of_the_measured_need(rendered):
