@@ -8,19 +8,23 @@ Sends --rate readings/s for --duration s through the mTLS edge, one reading per 
 over the sensors in --sensor-map (a JSON object of name -> sensor UUID in the device's tenant). Reading
 n is stamped --run-start plus n times the run's step, 1 / (rate x workers) seconds: the readings span
 the run as a device's would, (time, sensor_id) never collides, and landed rows can be counted exactly.
-Use a --run-start of now, on an equipment provisioned for the test: its readings are the run's. Run one
-process per 125 readings/s: a busier process lags its own event loop, which shows up as latency and a
-lower achieved rate. N processes take --workers N, --worker 0..N-1 and the same --run-start; their
-sequences interleave.
+Use a --run-start of now, on an equipment provisioned for the test: its readings are the run's. N
+processes take --workers N, --worker 0..N-1 and the same --run-start; their sequences interleave.
 
-Writes one CSV row per request (start, seq, status, ms) to --csv and prints a JSON summary. SIGTERM or
-SIGINT stops sending, waits for requests in flight, then writes both; use a new --csv path per run.
+A generator measures its own lag: how late each request starts against its schedule, whether its event
+loop, its processor or its connections held it. A process that falls behind sends late and counts its own
+queue as the server's latency, so a run whose lag at its 99th percentile exceeds --max-lag-ms measures the
+generator, not the platform: its summary says valid: false and it exits 3. Add processes until it holds.
+
+Writes one CSV row per request (start, seq, status, ms, lag_ms) to --csv and prints a JSON summary. SIGTERM
+or SIGINT stops sending, waits for requests in flight, then writes both; use a new --csv path per run.
 """
 import argparse
 import asyncio
 import csv
 import json
 import signal
+import sys
 import time
 from datetime import datetime, timedelta
 
@@ -44,6 +48,8 @@ async def main():
     p.add_argument("--run-start", required=True, help="ISO time with offset; readings are stamped from here")
     p.add_argument("--worker", type=int, default=0, help="this process's index (seq = i * workers + worker)")
     p.add_argument("--workers", type=int, default=1)
+    p.add_argument("--max-lag-ms", type=float, default=50.0,
+                   help="the 99th-percentile lag above which the run measures the generator (exit 3)")
     a = p.parse_args()
 
     sensors = list(json.load(open(a.sensor_map)).values())
@@ -67,26 +73,28 @@ async def main():
     sem = asyncio.Semaphore(a.connections * 4)
 
     async with httpx.AsyncClient(verify=ctx, limits=limits, timeout=10.0) as client:
-        async def send(seq):
+        async def send(seq, scheduled):
             body = readings.reading(
                 timestamp=(base + timedelta(microseconds=seq * step_us)).isoformat(),
                 sensor_id=sensors[seq % len(sensors)], equipment_id=a.equipment_id, site_id=a.site_id,
                 value=float(seq % 1000) / 10.0, unit="u", quality_code=0,
             )
             t0 = time.monotonic()
+            lag = (t0 - scheduled) * 1000
             try:
                 r = await client.post(a.url, json=body)
                 status = r.status_code
             except Exception as e:  # noqa: BLE001 - a failed request is a measured outcome
                 status = type(e).__name__
-            rows.append((t0, seq, status, (time.monotonic() - t0) * 1000))
+            rows.append((t0, seq, status, (time.monotonic() - t0) * 1000, lag))
             sem.release()
 
         start = time.monotonic()
         tasks = []
         for i in range(int(a.rate * a.duration)):
             seq = i * a.workers + a.worker
-            delay = start + i / a.rate - time.monotonic()
+            scheduled = start + i / a.rate
+            delay = scheduled - time.monotonic()
             if delay > 0:
                 try:
                     await asyncio.wait_for(stop.wait(), delay)
@@ -95,22 +103,30 @@ async def main():
             if stop.is_set():
                 break
             await sem.acquire()
-            tasks.append(asyncio.create_task(send(seq)))
+            tasks.append(asyncio.create_task(send(seq, scheduled)))
         await asyncio.gather(*tasks)
         elapsed = time.monotonic() - start
 
     with open(a.csv, "w", newline="") as f:
         w = csv.writer(f)
-        w.writerow(["t", "seq", "status", "ms"])
+        w.writerow(["t", "seq", "status", "ms", "lag_ms"])
         w.writerows(rows)
     ok = sorted(r[3] for r in rows if r[2] in (200, 202))
+    lags = sorted(r[4] for r in rows)
+    lag_p99 = lags[min(len(lags) - 1, int(len(lags) * 0.99))] if lags else 0.0
+    valid = lag_p99 <= a.max_lag_ms
     print(json.dumps({
+        "valid": valid, "lag_p99_ms": round(lag_p99, 1), "lag_max_ms": round(lags[-1], 1) if lags else 0.0,
         "rate": a.rate, "step_us": step_us, "sent": len(rows), "ok": len(ok), "errors": len(rows) - len(ok),
         "achieved_per_s": round(len(rows) / elapsed, 1),
         "p50_ms": round(ok[len(ok) // 2], 1) if ok else None,
         "p95_ms": round(ok[int(len(ok) * 0.95)], 1) if ok else None,
         "error_kinds": sorted({str(r[2]) for r in rows if r[2] not in (200, 202)}),
     }))
+    if not valid:
+        print(f"loadgen: lag p99 {lag_p99:.0f} ms > {a.max_lag_ms:.0f} ms: this run measured the generator; "
+              f"run more processes at a lower --rate each", file=sys.stderr)
+        sys.exit(3)
 
 
 asyncio.run(main())
