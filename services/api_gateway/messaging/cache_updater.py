@@ -17,6 +17,20 @@ from messaging.redis_client import redis_client
 # schema the delete job drops is never listed.
 ACTIVE_TENANTS_SELECT = text("SELECT company_id FROM public.companies WHERE is_active")
 
+# Each sensor's latest reading of the last hour: TimescaleDB's SkipScan reads the DISTINCT ON from the
+# (sensor_id, time DESC) index, one probe per sensor, whatever the rate. Every reading's sensor is
+# registered (its foreign key cascades a sensor's delete). A lateral probe per registered sensor read
+# every row of the hour for a sensor without one: for a sensor parameter the planner orders by the time
+# index and filters.
+LATEST_READINGS = """
+    SELECT DISTINCT ON (sensor_id)
+        time, sensor_id, equipment_id, site_id, value, unit, quality_code
+    FROM "{schema}".sensor_measurements
+    WHERE time > NOW() - INTERVAL '1 hour'
+    ORDER BY sensor_id, time DESC
+    LIMIT 1000
+"""
+
 
 async def update_redis_cache():
     """
@@ -44,30 +58,7 @@ async def update_redis_cache():
                         company_id = tenancy.canonical_company_id(tenant)
                         schema_name = tenancy.schema_name(company_id)
 
-                        # Latest value for each sensor in this tenant: one (sensor_id, time DESC)
-                        # index probe per sensor. A DISTINCT ON over the window reads every row of
-                        # the last hour on each poll, which grows with the ingest rate.
-                        # Note: No company_id in SELECT - it's implicit in schema
-                        query = f"""
-                            SELECT m.*
-                            FROM "{schema_name}".sensors s
-                            CROSS JOIN LATERAL (
-                                SELECT
-                                    time,
-                                    sensor_id,
-                                    equipment_id,
-                                    site_id,
-                                    value,
-                                    unit,
-                                    quality_code
-                                FROM "{schema_name}".sensor_measurements
-                                WHERE sensor_id = s.sensor_id
-                                  AND time > NOW() - INTERVAL '1 hour'
-                                ORDER BY time DESC
-                                LIMIT 1
-                            ) m
-                            LIMIT 1000
-                        """
+                        query = LATEST_READINGS.format(schema=schema_name)
                         
                         rows = (await conn.execute(text(query))).mappings().all()
                         
