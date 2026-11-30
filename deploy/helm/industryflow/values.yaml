@@ -931,6 +931,8 @@ notebookHub:
     # api-gateway endpoint that checks the notebook session and returns the verified identity in
     # X-IF-* response headers (ADR-0014 handoff contract).
     verifyPath: /auth/verify
+    # The cluster's DNS, by which the proxy resolves its upstreams again when their addresses change.
+    resolver: kube-dns.kube-system.svc.cluster.local
   # SQL access proxy (ADR-0015): authoring kernels connect with a Postgres driver using their SQL
   # capability handle as the password; the proxy logs in as that tenant's own login
   # (tenant_sqlproxy_<uuid>, confined to it by the database) and SET ROLEs into the tenant reader.

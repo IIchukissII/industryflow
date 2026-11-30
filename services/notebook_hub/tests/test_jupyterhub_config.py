@@ -674,14 +674,55 @@ def test_kube_profile_drives_the_sibling_chp_and_listens_for_other_pods():
 import re  # noqa: E402
 
 REPO = HUB_DIR.parents[1]
-SSO_FILES = {
-    "compose": (HUB_DIR / "sso-nginx.conf").read_text(),
-    "helm": (REPO / "deploy/helm/industryflow/templates/notebook-hub.yaml").read_text(),
-}
+# The SSO proxy's one configuration; both deployments render it (the chart through files/).
+SSO_FILES = {"sso": (HUB_DIR / "sso-nginx.conf").read_text()}
 # The container's health server: a server block listening on loopback only, for its own probe.
 _HEALTH_SERVER = re.compile(r"\n\s*# [^\n]*\n\s*server \{\n\s*listen 127\.0\.0\.1:\d+;.*?\n    \}\n", re.S)
-# What the public reaches: each config without its loopback health server.
+# What the public reaches: the config without its loopback health server.
 SSO_CONFIGS = {where: _HEALTH_SERVER.sub("\n", conf, count=1) for where, conf in SSO_FILES.items()}
+
+
+def test_both_deployments_render_the_one_sso_configuration():
+    """Compose mounts the file; the chart's ConfigMap is the file, through the chart's files/ link."""
+    import yaml
+
+    link = REPO / "deploy/helm/industryflow/files/sso-nginx.conf"
+    assert link.is_symlink() and link.resolve() == (HUB_DIR / "sso-nginx.conf").resolve()
+    chart = (REPO / "deploy/helm/industryflow/templates/notebook-hub.yaml").read_text()
+    assert '.Files.Get "files/sso-nginx.conf"' in chart
+    assert "location" not in chart, "the chart holds an nginx configuration of its own"
+    compose = yaml.safe_load((REPO / "docker-compose.yml").read_text())["services"]["notebook-sso"]
+    assert "./services/notebook_hub/sso-nginx.conf:/etc/nginx/templates/nginx.conf.template:ro" in compose["volumes"]
+
+
+def _deployment_values(name):
+    """The value each deployment gives the SSO proxy's ``name``: Compose's, and the chart's template text."""
+    import yaml
+
+    compose = yaml.safe_load((REPO / "docker-compose.yml").read_text())["services"]["notebook-sso"]["environment"]
+    chart = (REPO / "deploy/helm/industryflow/templates/notebook-hub.yaml").read_text()
+    m = re.search(r"- name: %s\n\s+value: (.*)" % name, chart)
+    return [str(compose[name]), m.group(1).strip().strip('"')]
+
+
+def test_the_session_check_and_the_hub_are_reached_where_each_deployment_runs_them():
+    verify, hub = _deployment_values("NOTEBOOK_SSO_VERIFY_URL"), _deployment_values("NOTEBOOK_SSO_HUB_URL")
+    assert verify[0] == "http://api-gateway:8000/auth/verify" and "verifyPath" in verify[1]
+    assert hub[0] == "http://notebook-hub-public:8000" and "$proxySvc" in hub[1]
+
+
+def test_each_deployment_sets_exactly_the_variables_the_configuration_takes():
+    """Both sides: a placeholder a deployment leaves unset renders empty, and nginx starts with a broken
+    route; a variable set that no placeholder takes configures nothing."""
+    import yaml
+
+    taken = set(re.findall(r"\$\{(NOTEBOOK_[A-Z_]+)\}", SSO_FILES["sso"]))
+    compose = yaml.safe_load((REPO / "docker-compose.yml").read_text())["services"]["notebook-sso"]["environment"]
+    assert {k for k in compose if k.startswith("NOTEBOOK_")} == taken
+    chart = (REPO / "deploy/helm/industryflow/templates/notebook-hub.yaml").read_text()
+    sso = chart[chart.index("kind: Deployment\nmetadata:\n  name: {{ $ssoSvc }}"):]
+    sso = sso[:sso.index("\n---")] if "\n---" in sso else sso
+    assert set(re.findall(r"- name: (NOTEBOOK_[A-Z_]+)", sso)) == taken
 
 
 @pytest.mark.parametrize("where", sorted(SSO_FILES))
@@ -708,7 +749,7 @@ def test_the_sso_proxy_always_sets_the_secret_header_it_shares_with_the_hub(wher
 def _sso_maps(where, base="/jupyter/"):
     conf = SSO_CONFIGS[where]
     hub = re.search(r'map \$request_uri \$if_hub_route \{.*?"~(.*?)" 1;', conf, re.S).group(1)
-    hub = hub.replace("${NOTEBOOK_BASE_URL}", base).replace("{{ .Values.notebookHub.baseUrl }}", base)
+    hub = hub.replace("${NOTEBOOK_BASE_URL}", base)
     ambiguous = re.search(r'map \$request_uri \$if_ambiguous_path \{.*?"~(.*?)" 1;', conf, re.S).group(1)
     # nginx turns \\ into \ inside a quoted string before it compiles the regex.
     return re.compile(hub), re.compile(ambiguous.replace("\\\\", "\\"))
@@ -742,7 +783,7 @@ def _server_user(where, uri, base="/jupyter/"):
     body = re.search(r"map \$request_uri \$if_server_user \{(.*?)\n\s*\}", SSO_CONFIGS[where], re.S).group(1)
     default = re.search(r'default "(.*?)";', body).group(1)
     for pattern, value in re.findall(r'"~(.*?)" (\S+);', body):
-        pattern = pattern.replace("${NOTEBOOK_BASE_URL}", base).replace("{{ .Values.notebookHub.baseUrl }}", base)
+        pattern = pattern.replace("${NOTEBOOK_BASE_URL}", base)
         m = re.search(pattern.replace("\\\\", "\\"), uri)
         if m:
             return m.group(1) if value == "$1" else value.strip('"')
@@ -792,7 +833,7 @@ def test_a_user_route_names_the_server_it_reaches(where, uri, named):
 def test_the_session_check_is_told_the_server_a_request_reaches(where):
     routes = (REPO / "services/api_gateway/routers/notebook_entry.py").read_text()
     header = re.search(r'^HEADER_SERVER_USER = "([^"]+)"', routes, re.M).group(1)
-    verify = re.search(r"location = /_(?:auth_verify|notebook_auth) \{(.*?)\n\s*\}\n", SSO_CONFIGS[where], re.S).group(1)
+    verify = re.search(r"location = /_auth_verify \{(.*?)\n\s*\}\n", SSO_CONFIGS[where], re.S).group(1)
     assert re.search(r"proxy_set_header\s+%s\s+\$if_server_user;" % header, verify)
 
 
@@ -882,7 +923,7 @@ def test_the_session_check_reads_the_notebook_session_only(where):
     # ADR-0048 dec 2: a platform cookie that reaches the notebook origin is honoured nowhere there.
     conf = SSO_CONFIGS[where]
     platform, nb = _cookie_names()
-    verify = re.search(r"location = /_(?:auth_verify|notebook_auth) \{(.*?)\n\s*\}", conf, re.S).group(1)
+    verify = re.search(r"location = /_auth_verify \{(.*?)\n\s*\}", conf, re.S).group(1)
     assert re.search(r"proxy_set_header\s+Cookie\s+\$if_notebook_session;", verify)
     body = re.search(r"map \$http_cookie \$if_notebook_session \{(.*?)\n\s*\}", conf, re.S).group(1)
     pattern, value = re.search(r'"~(.*?)" "(.*?)";', body).groups()
@@ -898,14 +939,15 @@ def test_the_one_public_entry_is_the_ticket_exchange(where):
     conf = SSO_CONFIGS[where]
     enter = re.search(r"location = /enter \{(.*?)\n        \}", conf, re.S).group(1)
     assert "limit_except POST { deny all; }" in enter
-    assert "/auth/notebook-entry" in enter
+    assert "set $entry ${NOTEBOOK_SSO_ENTRY_URL};" in enter
+    for value in _deployment_values("NOTEBOOK_SSO_ENTRY_URL"):
+        assert "/auth/notebook-entry" in value, value
     assert re.search(r'proxy_set_header\s+Host\s+\$http_host;', enter)
     assert re.search(r'proxy_set_header\s+Cookie\s+"";', enter)
     hub = re.search(r"\n        location / \{(.*?)\n        \}", conf, re.S).group(1)
-    assert re.search(r"auth_request /_(?:auth_verify|notebook_auth);", hub)
+    assert re.search(r"auth_request /_auth_verify;", hub)
     locations = set(re.findall(r"\n        location (.*?) \{", conf))
-    assert locations == {"= /_auth_verify", "= /enter", "= /logout", "= /", "/", "@no_session"} or \
-        locations == {"= /_notebook_auth", "= /enter", "= /logout", "= /", "/", "@no_session"}, locations
+    assert locations == {"= /_auth_verify", "= /enter", "= /logout", "= /", "/", "@no_session"}, locations
 
 
 def test_the_hub_is_framed_by_the_platform_origin_only():

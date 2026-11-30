@@ -34,6 +34,7 @@ jobs:
               - 'infrastructure/grafana/**'
               - 'scripts/device-ca.sh'
               - 'infrastructure/minio/**'
+              - 'services/notebook_hub/sso-nginx.conf'
               - '.github/workflows/helm.yml'
 
   lint-and-template:
