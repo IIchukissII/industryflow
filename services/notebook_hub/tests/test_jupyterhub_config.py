@@ -674,10 +674,25 @@ def test_kube_profile_drives_the_sibling_chp_and_listens_for_other_pods():
 import re  # noqa: E402
 
 REPO = HUB_DIR.parents[1]
-SSO_CONFIGS = {
+SSO_FILES = {
     "compose": (HUB_DIR / "sso-nginx.conf").read_text(),
     "helm": (REPO / "deploy/helm/industryflow/templates/notebook-hub.yaml").read_text(),
 }
+# The container's health server: a server block listening on loopback only, for its own probe.
+_HEALTH_SERVER = re.compile(r"\n\s*# [^\n]*\n\s*server \{\n\s*listen 127\.0\.0\.1:\d+;.*?\n    \}\n", re.S)
+# What the public reaches: each config without its loopback health server.
+SSO_CONFIGS = {where: _HEALTH_SERVER.sub("\n", conf, count=1) for where, conf in SSO_FILES.items()}
+
+
+@pytest.mark.parametrize("where", sorted(SSO_FILES))
+def test_the_health_server_listens_on_loopback_for_its_probe_only(where):
+    health = _HEALTH_SERVER.search(SSO_FILES[where])
+    assert health, "no loopback health server"
+    block = health.group(0)
+    assert re.findall(r"listen ([^;]+);", block) == [re.search(r"listen (127\.0\.0\.1:\d+);", block).group(1)]
+    assert set(re.findall(r"location (.*?) \{", block)) == {"= /healthz", "/"}
+    assert re.search(r"location / \{ return 404; \}", block)
+    assert "proxy_pass" not in block and "auth_request" not in block
 
 
 @pytest.mark.parametrize("where", sorted(SSO_CONFIGS))
