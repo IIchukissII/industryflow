@@ -4,10 +4,10 @@
 
 """The buckets of every service's request-latency histogram (``http_request_duration_seconds``, by handler).
 
-The pass criteria's ingest p95 (500 ms, docs/operations/capacity.md) and the performance model's latency
-curve (ADR-0051) are read from this series: its buckets resolve a request from a few milliseconds to a
-queue of seconds, around the criterion, so a quantile between two buckets is not a guess across a
-decade. The instrumentator's default (0.1, 0.5, 1 s) puts every healthy request in its first bucket.
+A request's time inside the service, from a few milliseconds to a queue of seconds, around the pass
+criteria's ingest p95 (500 ms at the device, docs/operations/capacity.md), so a quantile between two buckets
+is not a guess across a decade; the device's latency adds the edge and the network to it. The
+instrumentator's default (0.1, 0.5, 1 s) puts every healthy request in its first bucket.
 """
 from __future__ import annotations
 
