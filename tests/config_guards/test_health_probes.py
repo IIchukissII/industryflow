@@ -12,6 +12,7 @@ JVM, whose start costs the broker tens of MiB and a processor's second every int
 """
 from __future__ import annotations
 
+import datetime
 import re
 import tomllib
 
@@ -83,3 +84,8 @@ def test_no_healthcheck_starts_a_jvm():
     for name in sorted(_long_running()):
         test = _healthcheck(name)
         assert not (test and JVM_TOOLS.search(test)), f"{name}: its healthcheck starts a JVM: {test}"
+
+
+def test_every_probe_cost_is_dated():
+    assert isinstance(NEED["probe"]["measured"], datetime.date)
+    assert isinstance(NEED["probe"]["probe_mib_measured"], datetime.date)
