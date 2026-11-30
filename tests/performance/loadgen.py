@@ -11,13 +11,17 @@ the run as a device's would, (time, sensor_id) never collides, and landed rows c
 Use a --run-start of now, on an equipment provisioned for the test: its readings are the run's. N
 processes take --workers N, --worker 0..N-1 and the same --run-start; their sequences interleave.
 
-A generator measures its own lag: how late each request starts against its schedule, whether its event
-loop, its processor or its connections held it. A process that falls behind sends late and counts its own
-queue as the server's latency, so a run whose lag at its 99th percentile exceeds --max-lag-ms measures the
-generator, not the platform: its summary says valid: false and it exits 3. Add processes until it holds.
+Latency is measured from each request's scheduled time, as a device that sent on time sees it: a request
+held because the platform has --connections x 4 of this process's requests unanswered waits as a device
+would, and its wait is latency, never left out. A generator measures its own lag apart: how late its event
+loop woke for a request against the schedule, which is its processor's or its loop's, not the platform's.
+A run whose lag at its 99th percentile exceeds --max-lag-ms measured the generator: its summary says valid:
+false and it exits 3. Add processes until it holds.
 
-Writes one CSV row per request (start, seq, status, ms, lag_ms) to --csv and prints a JSON summary. SIGTERM
-or SIGINT stops sending, waits for requests in flight, then writes both; use a new --csv path per run.
+Writes one CSV row per request (start, seq, status, ms, lag_ms, wait_ms) to --csv: ms from the scheduled
+time to the answer, lag_ms the loop's lateness, wait_ms the wait for an answer to free a place in flight.
+Prints a JSON summary. SIGTERM or SIGINT stops sending, waits for requests in flight, then writes both; use
+a new --csv path per run.
 """
 import argparse
 import asyncio
@@ -69,24 +73,26 @@ async def main():
     loop = asyncio.get_running_loop()
     loop.add_signal_handler(signal.SIGTERM, stop.set)
     loop.add_signal_handler(signal.SIGINT, stop.set)
-    # Bounds requests in flight, so a slow server shows up as latency rather than unbounded memory.
+    # Bounds requests in flight, so a slow server shows up as latency rather than unbounded connections.
     sem = asyncio.Semaphore(a.connections * 4)
 
     async with httpx.AsyncClient(verify=ctx, limits=limits, timeout=10.0) as client:
-        async def send(seq, scheduled):
+        async def send(seq, scheduled, lag):
+            held = time.monotonic()
+            await sem.acquire()
+            wait = (time.monotonic() - held) * 1000
             body = readings.reading(
                 timestamp=(base + timedelta(microseconds=seq * step_us)).isoformat(),
                 sensor_id=sensors[seq % len(sensors)], equipment_id=a.equipment_id, site_id=a.site_id,
                 value=float(seq % 1000) / 10.0, unit="u", quality_code=0,
             )
             t0 = time.monotonic()
-            lag = (t0 - scheduled) * 1000
             try:
                 r = await client.post(a.url, json=body)
                 status = r.status_code
             except Exception as e:  # noqa: BLE001 - a failed request is a measured outcome
                 status = type(e).__name__
-            rows.append((t0, seq, status, (time.monotonic() - t0) * 1000, lag))
+            rows.append((t0, seq, status, (time.monotonic() - scheduled) * 1000, lag, wait))
             sem.release()
 
         start = time.monotonic()
@@ -102,14 +108,15 @@ async def main():
                     pass
             if stop.is_set():
                 break
-            await sem.acquire()
-            tasks.append(asyncio.create_task(send(seq, scheduled)))
+            # The scheduler never waits on the platform: a request held for a place in flight waits in its
+            # own task, so the next one still starts on time and the loop's lateness is the generator's.
+            tasks.append(asyncio.create_task(send(seq, scheduled, max(0.0, time.monotonic() - scheduled) * 1000)))
         await asyncio.gather(*tasks)
         elapsed = time.monotonic() - start
 
     with open(a.csv, "w", newline="") as f:
         w = csv.writer(f)
-        w.writerow(["t", "seq", "status", "ms", "lag_ms"])
+        w.writerow(["t", "seq", "status", "ms", "lag_ms", "wait_ms"])
         w.writerows(rows)
     ok = sorted(r[3] for r in rows if r[2] in (200, 202))
     lags = sorted(r[4] for r in rows)
@@ -121,6 +128,7 @@ async def main():
         "achieved_per_s": round(len(rows) / elapsed, 1),
         "p50_ms": round(ok[len(ok) // 2], 1) if ok else None,
         "p95_ms": round(ok[int(len(ok) * 0.95)], 1) if ok else None,
+        "waited": sum(1 for r in rows if r[5] > 1.0),
         "error_kinds": sorted({str(r[2]) for r in rows if r[2] not in (200, 202)}),
     }))
     if not valid:
