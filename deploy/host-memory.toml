@@ -38,7 +38,9 @@
 #   on the journeys, each the highest of the measured runs (cAdvisor's container_cpu_usage_seconds_total).
 #   It runs as many processes as the larger, the first scaled to the deployment's ingest capacity, fills
 #   with the headroom, at least one; var carries the count. measured_processes: the count its need was
-#   measured with; a guard fails when the derived count differs, until the need is measured again.
+#   measured with; resident_per_process_mib and cold_per_process_mib, what each process beyond it holds
+#   (measured with one and with two processes, 2026-11-29), so a count the performance model chooses
+#   (ADR-0051) has its memory; a count beyond the measured ones is an extrapolation.
 # profile: the Compose profile a service runs under, as docker-compose.yml names it; it holds the host's
 #   memory only where COMPOSE_PROFILES names the profile.
 # effective_cache_size is the planner's guess of the cache it reads through: half the reserve, as before.
@@ -187,6 +189,8 @@ var = "API_GATEWAY_WORKERS"
 cpu_at_reference = 0.019
 cpu_on_journeys = 0.271
 measured_processes = 1
+resident_per_process_mib = 28
+cold_per_process_mib = 105
 measured = 2026-11-29
 
 [services.frontend]
@@ -204,6 +208,8 @@ var = "INGESTION_WORKERS"
 cpu_at_reference = 0.723
 cpu_on_journeys = 0.598
 measured_processes = 1
+resident_per_process_mib = 55
+cold_per_process_mib = 52
 measured = 2026-11-29
 
 [services.ingestion-edge]
@@ -230,6 +236,8 @@ var = "ML_SERVICE_WORKERS"
 cpu_at_reference = 0.008
 cpu_on_journeys = 0.162
 measured_processes = 1
+resident_per_process_mib = 202
+cold_per_process_mib = 117
 measured = 2026-11-29
 
 [services.notebook-hub]

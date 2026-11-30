@@ -93,17 +93,32 @@ def test_a_jvms_heap_is_its_live_set_and_its_need_was_measured_with_that_heap():
             "measure the need again (docs/operations/capacity.md#the-jvms-heaps)")
 
 
-def test_a_services_processes_follow_its_processor_time_and_its_need_was_measured_with_that_count():
-    """ADR-0050 dec 9: a service that runs its work in processes runs as many as its measured processor time
-    fills, at least one; its need holds only for the count it was measured with (``measured_processes``)."""
+def test_on_the_floor_host_every_process_count_is_one_its_need_was_measured_with():
+    """ADR-0050 dec 9: a need measured with another count is measured again. On the smallest deployment
+    the platform is held to, the counts the model chooses are ones measured: the count the need was
+    measured with, or one more, whose part per process was measured; a larger host's counts beyond them
+    are the model's extrapolation, reported (ADR-0051 dec 6)."""
     counted = {n: s["processes"] for n, s in NEED["services"].items() if "processes" in s}
     assert counted, "no process count in the measurement"
-    written = host_memory.budget(NEED, LARGE_HOST_MIB, LARGE_SWAP_MIB, processors=CPUS)
+    floor = NEED["floor"]
+    written = host_memory.budget(NEED, int(floor["memory_mib"]), int(floor["swap_mib"]), processors=CPUS)
     for name, p in counted.items():
         assert isinstance(p["measured"], datetime.date), name
-        assert int(written[p["var"]]) == int(p["measured_processes"]), (
-            f"{name}: the budget gives it {written[p['var']]} processes, its need was measured with "
-            f"{p['measured_processes']}; measure the need again (docs/operations/capacity.md)")
+        measured = {int(p["measured_processes"])}
+        if "resident_per_process_mib" in p:
+            measured.add(int(p["measured_processes"]) + 1)
+        assert int(written[p["var"]]) in measured, (
+            f"{name}: the floor host gets {written[p['var']]} processes, its need was measured with "
+            f"{sorted(measured)}; measure the need again (docs/operations/capacity.md)")
+
+
+def test_a_process_more_holds_its_measured_part():
+    """The memory follows the count: each process beyond the measured count adds its measured part."""
+    p = NEED["services"]["ingestion-service"]["processes"]
+    more = host_memory.counted(NEED, {p["var"]: int(p["measured_processes"]) + 1})["services"]["ingestion-service"]
+    base = NEED["services"]["ingestion-service"]
+    assert more["resident_mib"] == float(base["resident_mib"]) + float(p["resident_per_process_mib"])
+    assert more["cold_mib"] == float(base["cold_mib"]) + float(p["cold_per_process_mib"])
 
 
 def test_a_larger_capacity_gives_a_busy_service_more_processes():
@@ -258,8 +273,9 @@ def test_a_sessions_guarantee_is_its_measured_resident_need():
 
 
 def test_the_pools_swap_is_what_the_platforms_cold_parts_leave():
-    held = sum(b - m for m, b in host_memory.platform_limits(NEED, LARGE_SWAP_MIB).values())
     out = host_memory.budget(NEED, LARGE_HOST_MIB, LARGE_SWAP_MIB, processors=CPUS)
+    counts = {p["var"]: int(out[p["var"]]) for s in NEED["services"].values() if (p := s.get("processes"))}
+    held = sum(b - m for m, b in host_memory.platform_limits(host_memory.counted(NEED, counts), LARGE_SWAP_MIB).values())
     assert int(out["NOTEBOOK_SWAP_SHARE_MIB"]) == LARGE_SWAP_MIB - held
     assert host_memory.budget(NEED, LARGE_HOST_MIB, 0, processors=CPUS)["NOTEBOOK_SWAP_SHARE_MIB"] == "0"
 
@@ -270,15 +286,38 @@ def test_the_pools_cgroup_follows_dockers_driver():
     assert host_memory.budget(NEED, LARGE_HOST_MIB, LARGE_SWAP_MIB, "cgroupfs", processors=CPUS)["NOTEBOOK_CGROUP_PARENT"].startswith("/")
 
 
-def test_the_ingest_capacity_grows_with_the_processors_up_to_the_measured_rate():
-    """ADR-0050 dec 4: processors times the rate measured per processor; above the highest measured rate
-    nothing is measured, so no capacity is derived past it."""
-    per = int(NEED["ingest"]["readings_per_second_per_cpu"])
-    top = int(NEED["reference"]["readings_per_second"])
-    assert isinstance(NEED["ingest"]["measured"], datetime.date) and per > 0
-    for processors in (1, 2, CPUS, 64):
-        out = host_memory.budget(NEED, LARGE_HOST_MIB, LARGE_SWAP_MIB, processors=processors)
-        assert out["INGEST_CAPACITY_READINGS_PER_SECOND"] == str(min(processors * per, top)), processors
+def test_the_ingest_capacity_is_the_models_rate_at_the_chosen_point():
+    """ADR-0050 dec 4, ADR-0051 dec 3: the capacity is the rate the model finds for the objective; more or
+    faster processors carry more, and a notebook-heavy objective carries no more than the rate one."""
+    model = host_memory.performance_model.load()
+    rate = lambda **kw: int(host_memory.budget(NEED, LARGE_HOST_MIB, LARGE_SWAP_MIB, **kw)  # noqa: E731
+                            ["INGEST_CAPACITY_READINGS_PER_SECOND"])
+    assert rate(processors=2) < rate(processors=CPUS) <= rate(processors=CPUS * 2)
+    assert rate(processors=CPUS) < rate(processors=CPUS, speed=2.0)
+    assert rate(processors=CPUS, objective="sessions:20") <= rate(processors=CPUS)
+    point, front = host_memory.evaluate(NEED, model, LARGE_HOST_MIB, LARGE_SWAP_MIB, processors=CPUS, speed=1.0)
+    assert point.rate == rate(processors=CPUS) and point.p95_ms <= model["criteria"]["p95_ms"]
+    assert [q.sessions for q in front] == sorted(q.sessions for q in front)
+
+
+def test_an_objective_comes_from_the_environment_before_the_env_file(tmp_path, monkeypatch):
+    env = tmp_path / ".env"
+    env.write_text("PERFORMANCE_OBJECTIVE=sessions:2\n")
+    monkeypatch.delenv("PERFORMANCE_OBJECTIVE", raising=False)
+    assert host_memory.objective(env) == "sessions:2"
+    monkeypatch.setenv("PERFORMANCE_OBJECTIVE", "rate:300")
+    assert host_memory.objective(env) == "rate:300"
+    monkeypatch.delenv("PERFORMANCE_OBJECTIVE")
+    assert host_memory.objective(tmp_path / "none") == "rate"
+
+
+def test_every_measured_part_of_the_model_is_dated_and_names_a_process_count_the_budget_writes():
+    model = host_memory.performance_model.load()
+    written = host_memory.budget(NEED, LARGE_HOST_MIB, LARGE_SWAP_MIB, processors=CPUS)
+    for name, part in model["parts"].items():
+        assert isinstance(part["measured"], datetime.date), name
+        if "per_process" in part:
+            assert part["var"] in written, f"{name}: {part['var']} is not a variable the budget writes"
 
 
 def test_the_session_capacity_is_the_pool_over_one_authoring_guarantee():

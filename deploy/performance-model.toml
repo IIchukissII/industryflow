@@ -1,0 +1,67 @@
+# The performance model's measured demand (ADR-0051; scripts/performance_model.py). Each part's processor
+# time at rest and per reading, the readings one of its processes carries at most, and the ingest path's
+# latency curve, measured on the reference deployment (docs/operations/capacity.md#the-performance-model).
+# Memory is the resource budget's (deploy/host-memory.toml); this file holds the processors' side.
+#
+# [reference]: work_per_processor, the calibration's work per processor per second on the reference host
+#   while every processor works (performance_model.calibrate); a host's speed is its own over this.
+# [criteria]: the pass criteria's ingest p95 at the device (capacity.md).
+# [latency]: p95 = base_ms + slope_ms * u / (1 - u), u the highest utilisation on the ingest path.
+# [sessions]: the processor time one notebook session uses on its journey.
+# [checked]: the resources and rates the model was checked over; a point outside them is an extrapolation.
+# [parts.<name>]: cpu_at_rest and cpu_per_reading, in processors of the reference host; per_process, the
+#   readings per second one process carries at most, and var, the variable carrying its process count.
+
+[reference]
+work_per_processor = 0.0
+measured = 2026-11-30
+
+[criteria]
+p95_ms = 500
+
+[latency]
+base_ms = 25
+slope_ms = 1.2
+measured = 2026-11-30
+
+[sessions]
+cpu_per_session = 0.6
+measured = 2026-11-29
+
+[checked]
+processors_min = 2
+processors_max = 4
+rate_max = 600
+measured = 2026-11-30
+
+[parts.ingestion-service]
+cpu_at_rest = 0.22
+cpu_per_reading = 0.0007
+per_process = 500
+var = "INGESTION_WORKERS"
+measured = 2026-11-30
+
+[parts.ingestion-edge]
+cpu_at_rest = 0.03
+cpu_per_reading = 0.00027
+measured = 2026-11-30
+
+[parts.kafka]
+cpu_at_rest = 0.14
+cpu_per_reading = 0.00001
+measured = 2026-11-30
+
+[parts.stream-engines]
+cpu_at_rest = 0.6
+cpu_per_reading = 0.0003
+measured = 2026-11-30
+
+[parts.timescaledb]
+cpu_at_rest = 0.05
+cpu_per_reading = 0.0001
+measured = 2026-11-30
+
+[parts.rest-of-platform]
+cpu_at_rest = 0.3
+cpu_per_reading = 0.0
+measured = 2026-11-30
