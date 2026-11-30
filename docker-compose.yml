@@ -1380,6 +1380,12 @@ services:
       NOTEBOOK_PLATFORM_ORIGIN: ${PLATFORM_ORIGIN:-https://localhost:3443}
       # Presented to the hub on hub routes (ADR-0014 dec 3); the same value the hub holds.
       NOTEBOOK_SSO_PROXY_SECRET: ${NOTEBOOK_SSO_PROXY_SECRET:-}
+      # Where it listens and what it reaches, on this deployment's network (Docker's embedded DNS).
+      NOTEBOOK_SSO_PORT: "8080"
+      NOTEBOOK_SSO_RESOLVER: 127.0.0.11
+      NOTEBOOK_SSO_VERIFY_URL: http://api-gateway:8000/auth/verify
+      NOTEBOOK_SSO_ENTRY_URL: http://api-gateway:8000/auth/notebook-entry
+      NOTEBOOK_SSO_HUB_URL: http://notebook-hub-public:8000
     volumes:
       - ./services/notebook_hub/sso-nginx.conf:/etc/nginx/templates/nginx.conf.template:ro
     depends_on:
