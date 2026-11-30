@@ -10,6 +10,7 @@ from fastapi import FastAPI, Depends, HTTPException, Request, status
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from industryflow_contracts.request_metrics import REQUEST_LATENCY_BUCKETS
 from prometheus_fastapi_instrumentator import Instrumentator
 
 from industryflow_contracts import build_info
@@ -69,7 +70,7 @@ async def _invalid_body(request: Request, exc: RequestValidationError) -> JSONRe
 
 # Prometheus metrics at /metrics (request rate/latency/in-flight — item 7). Scraped in-cluster
 # on the service port; the mTLS edge denies /metrics so it is never exposed to devices.
-Instrumentator().instrument(app).expose(app)
+Instrumentator().instrument(app, latency_lowr_buckets=REQUEST_LATENCY_BUCKETS).expose(app)
 # The source revision this image was built from (ADR-0016 dec 8).
 build_info.report("ingestion-service")
 
