@@ -146,9 +146,9 @@ follows = "ADR-0049 dec 10"
 
 [[symptom]]
 symptom = "Client p95 in seconds and achieved rate below the offered rate; server `/ingest` p95 low"
-cause = "A generator process above 125 readings/s lags its own event loop"
-fix = "One `loadgen.py` process per 125 readings/s"
-follows = "ADR-0009 dec 6"
+cause = "A generator process sends behind its schedule and counts its own queue as latency; its summary says valid: false"
+fix = "More `loadgen.py` processes at a lower --rate each, until the run is valid"
+follows = "ADR-0051 dec 1"
 
 [[symptom]]
 symptom = "Timeouts in bursts; Docker host CPU drops at the same time"
