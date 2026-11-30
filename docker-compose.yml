@@ -842,12 +842,17 @@ services:
     ports:
       - "${INGESTION_MTLS_PORT:-8443}:8443"
     volumes:
-      - ./services/ingestion_edge/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./services/ingestion_edge/nginx.conf:/etc/nginx/templates/default.conf.template:ro
       # Server cert (handshake) — reuses the internal-CA TLS cert; device CA (verify + CRL).
       - "${TLS_CERT_DIR:-frontend-certs}:/etc/nginx/server:ro"
       - "${DEVICE_CA_DIR:-./deploy/device-ca}:/etc/nginx/device-ca:ro"
       # Reloads nginx when the CRL changes (re-sign or revoke), so a new list takes effect.
       - ./services/ingestion_edge/40-crl-reload.sh:/docker-entrypoint.d/40-crl-reload.sh:ro
+    environment:
+      # The image's entrypoint renders the template with these variables only, never nginx's own.
+      NGINX_ENVSUBST_FILTER: ^INGESTION_EDGE_
+      # The requests in flight at the ingest capacity within the pass criteria (ADR-0051 dec 3).
+      INGESTION_EDGE_UPSTREAM_KEEPALIVE: ${INGESTION_EDGE_UPSTREAM_KEEPALIVE:?run scripts/host-memory.py}
     depends_on:
       ingestion-service:
         condition: service_healthy

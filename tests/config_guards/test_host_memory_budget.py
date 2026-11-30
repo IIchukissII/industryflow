@@ -16,6 +16,7 @@ from __future__ import annotations
 import copy
 import datetime
 import importlib.util
+import math
 import os
 import re
 import subprocess
@@ -407,3 +408,14 @@ def test_the_deployment_names_its_running_parts_and_the_deploy_runs_them():
     assert none.stdout.splitlines()[-2:] == ["", jobs]
     job = _deploy_profiles("notebooks,backup")
     assert job.returncode != 0 and "backup" in job.stderr
+
+
+def test_the_edges_pool_holds_the_requests_in_flight_at_the_capacity():
+    """ADR-0051 dec 3: the edge keeps as many connections to the service as requests are in flight at the
+    deployment's capacity within the pass criteria (the rate times the criteria's p95), so none closes and
+    reopens under that load."""
+    model = host_memory.performance_model.load()
+    for processors in (2, CPUS):
+        out = host_memory.budget(NEED, LARGE_HOST_MIB, LARGE_SWAP_MIB, processors=processors)
+        rate = int(out["INGEST_CAPACITY_READINGS_PER_SECOND"])
+        assert int(out["INGESTION_EDGE_UPSTREAM_KEEPALIVE"]) == math.ceil(rate * model["criteria"]["p95_ms"] / 1000)

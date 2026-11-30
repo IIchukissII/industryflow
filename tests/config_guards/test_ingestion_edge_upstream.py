@@ -9,16 +9,32 @@ edge's ephemeral ports under load: connect() fails with "Address not available" 
 A static name without `resolve` pins the address nginx saw at start and strands the edge when
 ingestion-service is recreated. Every proxy_pass must use the pool, and each location must speak
 HTTP/1.1 without a Connection header, or nginx closes the upstream connection after each request.
+The pool's size is derived (scripts/host-memory.py); the file is a template the image's entrypoint
+renders with the INGESTION_EDGE_ variables only, every one of which Compose sets.
 """
 
 from __future__ import annotations
 
 import re
 
+import yaml
 from _repo import ROOT
 
-CONF = (ROOT / "services" / "ingestion_edge" / "nginx.conf").read_text()
+TEMPLATE = (ROOT / "services" / "ingestion_edge" / "nginx.conf").read_text()
+VARIABLES = set(re.findall(r"\$\{(\w+)\}", TEMPLATE))
+EDGE = yaml.safe_load((ROOT / "docker-compose.yml").read_text())["services"]["ingestion-edge"]
+# Rendered as the entrypoint renders it, each variable a number as the budget derives it.
+CONF = re.sub(r"\$\{\w+\}", "64", TEMPLATE)
 CODE = "\n".join(line.split("#", 1)[0] for line in CONF.splitlines())
+
+
+def test_the_template_takes_only_its_own_variables_and_compose_sets_each():
+    """envsubst with the filter leaves nginx's own $variables alone; an unset one renders empty."""
+    env = EDGE["environment"]
+    assert VARIABLES == {"INGESTION_EDGE_UPSTREAM_KEEPALIVE"}
+    assert env["NGINX_ENVSUBST_FILTER"] == "^INGESTION_EDGE_"
+    assert all(re.match(env["NGINX_ENVSUBST_FILTER"], v) and v in env for v in VARIABLES)
+    assert "./services/ingestion_edge/nginx.conf:/etc/nginx/templates/default.conf.template:ro" in EDGE["volumes"]
 
 
 def _upstream(name: str) -> str:

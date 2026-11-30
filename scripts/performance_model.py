@@ -183,6 +183,13 @@ def choose(points: list[Point], objective: str) -> Point:
     raise ValueError(f"objective {objective!r}: 'rate', 'sessions:N' or 'rate:R'")
 
 
+def in_flight(model: dict, rate: int) -> int:
+    """The requests in flight on the ingest path at ``rate`` within the pass criteria: the rate times the
+    latency (Little's law), the latency at most the criteria's p95. The connections the edge keeps to the
+    service, so that none closes and reopens under the load the deployment carries."""
+    return max(1, math.ceil(rate * float(model["criteria"]["p95_ms"]) / 1000))
+
+
 def gradient(model: dict, point: Point, processors: int, spd: float) -> dict:
     """What one more of each resource adds to the chosen point's rate (dec 5): a processor, and a process of
     each process-run part; memory adds sessions, which the budget reports."""

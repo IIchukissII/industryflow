@@ -299,6 +299,7 @@ def budget(need: dict, host_mib: int, swap_mib: int, driver: str = "systemd", *,
     out["NOTEBOOK_CGROUP_PARENT"] = POOL_SLICE if driver == "systemd" else POOL_PATH
     # The capacities the tenants' caps are shares of (ADR-0049 dec 14), at the chosen point (ADR-0051 dec 3).
     out["INGEST_CAPACITY_READINGS_PER_SECOND"] = str(point.rate)
+    out["INGESTION_EDGE_UPSTREAM_KEEPALIVE"] = str(performance_model.in_flight(model, point.rate))
     out.update({k: str(v) for k, v in counts.items()})
     out["NOTEBOOK_SESSION_CAPACITY"] = str(pool // least["authoring"])
     return out
