@@ -1,67 +1,115 @@
-# The performance model's measured demand (ADR-0051; scripts/performance_model.py). Each part's processor
-# time at rest and per reading, the readings one of its processes carries at most, and the ingest path's
-# latency curve, measured on the reference deployment (docs/operations/capacity.md#the-performance-model).
-# Memory is the resource budget's (deploy/host-memory.toml); this file holds the processors' side.
+# The performance model's parameters (ADR-0051; scripts/performance_model.py), identified from the probes of
+# the reference deployment: 4 processors at 3.1 GHz, 7765 MiB, main 7320ad31, sweep 6 (2026-12-01: rates
+# 450 to 1200 readings/s, 1 to 3 ingestion processes, 2 to 4 processors, every container's cgroup each
+# 2 s) and the admission runs of 2026-12-01 (bounds 25 to 250 in flight, 1050 readings/s offered).
+# Each part's memory at the reference rate is the resource budget's (deploy/host-memory.toml, ADR-0050);
+# what it adds with its rate, its queue and its connections is here.
 #
-# [reference]: work_per_processor, the calibration's work per processor per second on the reference host
-#   while every processor works (performance_model.calibrate); a host's speed is its own over this.
-# [criteria]: the pass criteria's ingest p95 at the device (capacity.md).
-# [latency]: p95 = base_ms + slope_ms * u / (1 - u), u the highest utilisation on the ingest path.
-# [sessions]: the processor time one notebook session uses on its journey.
-# [checked]: the resources and rates the model was checked over; a point outside them is an extrapolation.
-# [parts.<name>]: cpu_at_rest and cpu_per_reading, in processors of the reference host; per_process, the
-#   readings per second one process carries at most, and var, the variable carrying its process count.
+# [reference]  work_per_processor: the calibration's work per processor per second on the reference host.
+# [criteria]   the pass criteria: the ingest p95 at the device (capacity.md); a consumer keeps up while
+#              its lag grows less than lag_growth_per_second.
+# [latency]    the ingest path's latency: base_ms at no load; variability, the M/G/1 factor of its wait;
+#              tail, its p95 over its mean while it holds its bound (2.6 to 2.9 at bounds 25 to 100);
+#              refusal_ms, the median time a refusal takes at the device (47 to 58 ms).
+# [memory]     headroom over a part's peak state; swap_slowdown, the share of its time a part waits per
+#              share of its working memory in swap.
+# [ingest]     which parts are the ingest path and its edge; idle_connections, the devices' connections
+#              held open between readings (an input of the deployment's fleet; 0: none counted).
+# [checked]    the resources and rates the model was checked over (dec 6).
+# [parts.<p>]  services: the budget's services the part is. rest, work: essential processor time at rest
+#              and per reading, in processors of the reference host; over: the share of the free processor
+#              it takes beyond them (Spark's batches, polling), which serves no reading; work_refused: per
+#              refused reading; per_process: the processors one of its processes can use; var: the
+#              variable carrying its process count; wait_s: per message, the wall time its member waits on
+#              a store; path: edge or ingest for the ingest path's parts, none for a consumer of the stream.
+#              memory_per_rate_kib, memory_per_item_kib, memory_per_connection_kib: what one reading/s,
+#              one queued item and one connection add; memory_hot_share: the share of it the part touches.
+#              descriptors_own: the descriptors one edge worker holds of its own (listening sockets, logs).
 
 [reference]
 work_per_processor = 0.0
-measured = 2026-11-30
+measured = 2026-12-01
 
 [criteria]
 p95_ms = 500
+lag_growth_per_second = 12.5
 
 [latency]
-base_ms = 25
-slope_ms = 1.2
-measured = 2026-11-30
+base_ms = 40
+variability = 1.0
+tail = 2.9
+refusal_ms = 50
+measured = 2026-12-01
 
-[sessions]
-cpu_per_session = 0.6
-measured = 2026-11-29
+[memory]
+headroom = 1.10
+swap_slowdown = 1.0
+
+[ingest]
+part = "ingestion-service"
+edge = "ingestion-edge"
+idle_connections = 0
 
 [checked]
 processors_min = 2
 processors_max = 4
-rate_max = 600
-measured = 2026-11-30
-
-[parts.ingestion-service]
-cpu_at_rest = 0.22
-cpu_per_reading = 0.0007
-per_process = 500
-var = "INGESTION_WORKERS"
-measured = 2026-11-30
+rate_max = 1050
+measured = 2026-12-01
 
 [parts.ingestion-edge]
-cpu_at_rest = 0.03
-cpu_per_reading = 0.00027
-measured = 2026-11-30
+services = ["ingestion-edge"]
+path = "edge"
+rest = 0.0
+work = 0.00024
+over = 0.03
+memory_per_connection_kib = 28
+descriptors_own = 0
+measured = 2026-12-01
+
+[parts.ingestion-service]
+services = ["ingestion-service"]
+path = "ingest"
+var = "INGESTION_WORKERS"
+per_process = 1.0
+rest = 0.092
+work = 0.000875
+work_refused = 0.0
+over = 0.07
+measured = 2026-12-01
 
 [parts.kafka]
-cpu_at_rest = 0.14
-cpu_per_reading = 0.00001
-measured = 2026-11-30
+services = ["kafka", "zookeeper"]
+rest = 0.121
+work = 0.0
+over = 0.03
+measured = 2026-12-01
 
 [parts.stream-engines]
-cpu_at_rest = 0.6
-cpu_per_reading = 0.0003
-measured = 2026-11-30
+services = ["spark-streaming", "spark-aggregations"]
+rest = 0.493
+work = 0.000101
+over = 0.23
+measured = 2026-12-01
 
 [parts.timescaledb]
-cpu_at_rest = 0.05
-cpu_per_reading = 0.0001
-measured = 2026-11-30
+services = ["timescaledb"]
+rest = 0.034
+work = 0.00012
+over = 0.01
+measured = 2026-12-01
+
+[parts.alert-service-detector]
+services = ["alert-service-detector"]
+per_process = 1.0
+rest = 0.319
+work = 0.000337
+wait_s = 0.00105
+over = 0.06
+measured = 2026-12-01
 
 [parts.rest-of-platform]
-cpu_at_rest = 0.3
-cpu_per_reading = 0.0
-measured = 2026-11-30
+services = []
+rest = 0.252
+work = 0.000087
+over = 0.04
+measured = 2026-12-01

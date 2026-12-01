@@ -2,30 +2,47 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""The performance model (ADR-0051): from a deployment's resources and a configuration, the ingest rate and
-the notebook sessions it carries within the pass criteria, the part that bounds them, and what one more
-processor, memory or process would add.
+"""The performance model (ADR-0051): a state-space model of the platform's parts, from which a deployment's
+evaluation chooses each part's allotment.
 
-deploy/performance-model.toml holds each part's measured demand on the reference deployment: the processor
-time it spends at rest and per reading, the readings one of its processes carries at most, and the latency
-curve of the ingest path. A part's demand follows its software, not the host, so the model holds for
-resources it was not measured on; the processors' speed is the one property of the host it scales by, and
-`calibrate` measures it where the deployment runs (dec 3).
+State. Every part has, each second, a processor share and the time it waits for a processor; its memory,
+what of it sits in swap and the time it waits on that; and its queue: the readings in flight on the ingest
+path, a consumer's lag, the edge's connections. The host has its processors (count and speed), its memory
+and its swap.
 
-The model, per configuration (process counts) and notebook sessions:
+Input. The readings offered per second, and each part's allotment: its processes, its processor weight and
+limit, its memory and swap limits, and the work it holds at once (the ingest path's bound on readings in
+flight, ADR-0052).
 
-    u_host(r)    = (sum of each part's rest + per_reading * r, plus one working session's) / (processors * speed)
-    u_part(r)    = r / (processes * per_process * speed)           for a part whose processes carry the readings
-    u(r)         = the largest; its part bounds the rate
-    p95(r)       = base + slope * u / (1 - u)                     the ingest path's latency, u < 1
+Dynamics, per second (a fluid model):
 
-The rate a configuration carries is the largest r whose p95 meets the pass criteria. Memory is the resource
-budget's (scripts/host-memory.py): each process holds its measured part, so a process more leaves the
-notebook pool less, and the front of rate against sessions is where the two trade (dec 2).
+    arrivals    the offered rate at the ingest path; past its bound the rest is refused; each consumer
+                receives what the ingest path served
+    demand      each part's essential processor time: rest + work * (arrivals + backlog), at most its
+                processes times what one process uses and its limit; a refusal costs its own work
+    share       the processors (count times speed) shared by weight among the essential demands
+                (water-filling); what is left is taken by the parts' elastic overhead (Spark's batches,
+                polling), which costs no reading
+    memory      base + per reading/s * rate + per queued item * queue; above its memory limit the rest sits
+                in swap, up to the swap limit, past which the part is killed; the share of its memory in
+                swap is the share of its processor it waits on memory
+    service     what its effective processor does, at most what its processes' wall time per item allows
+                (a consumer that waits on a store per message is bound by the wait, not the processor)
+    queue       backlog += arrivals - served; the ingest path's latency is its queue over its throughput,
+                its p95 that mean times the measured tail
+    edge        its connections: every request in flight from the clients, admitted or refused, times the
+                time it is held; its memory grows with them
+
+The part whose state stops the deployment meeting the pass criteria bounds it; the evaluation searches the
+allotments and takes those meeting the criteria at the operator's objective with the least of the host
+(ADR-0051 dec 7), each state within its limit at the load carried and past it. deploy/performance-model.toml
+holds the parameters, identified from the probes of the reference deployment.
 """
 from __future__ import annotations
 
+import copy
 import hashlib
+import itertools
 import json
 import math
 import multiprocessing
@@ -36,10 +53,31 @@ from dataclasses import dataclass, field
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 MODEL = ROOT / "deploy" / "performance-model.toml"
+TICK = 1.0          # seconds per step
+SETTLE = 240        # steps to a steady state
 
 
-def load(path: pathlib.Path = MODEL) -> dict:
-    return tomllib.loads(path.read_text())
+BUDGET = ROOT / "deploy" / "host-memory.toml"
+
+
+def load(path: pathlib.Path = MODEL, budget: pathlib.Path = BUDGET) -> dict:
+    """The parameters, each part's memory joined from the resource budget's measured need (one home for
+    it, ADR-0050): its resident and cold parts at the reference rate, and what each process beyond the
+    measured count holds. The rest of the platform is every budgeted service no part names."""
+    model = tomllib.loads(path.read_text())
+    need = tomllib.loads(budget.read_text())
+    named = {s for p in model["parts"].values() for s in p["services"]}
+    for p in model["parts"].values():
+        services = p["services"] or [s for s in need["services"] if s not in named]
+        held = [need["services"][s] for s in services if s in need["services"]]
+        p["memory_base_mib"] = sum(float(s["resident_mib"]) for s in held)
+        p["cold_mib"] = sum(float(s["cold_mib"]) for s in held)
+        procs = [s["processes"] for s in held if "processes" in s]
+        if procs:
+            p["measured_processes"] = int(procs[0]["measured_processes"])
+            p["memory_per_process_mib"] = float(procs[0].get("resident_per_process_mib", 0.0))
+    model["reference_rate"] = int(need["reference"]["readings_per_second"])
+    return model
 
 
 # --- the processors' speed (dec 3) -----------------------------------------------------------------------
@@ -64,8 +102,8 @@ def _timed(n: int) -> float:
 
 
 def calibrate(processors: int, n: int = 40_000) -> float:
-    """The work one processor does per second while every processor works, each process on its own: a
-    host's speed as the platform's parts see it, sharing the processors as they do."""
+    """The work one processor does per second while every processor works: a host's speed as the parts
+    see it, sharing the processors as they do."""
     with multiprocessing.get_context("spawn").Pool(processors) as pool:
         times = pool.map(_timed, [n] * processors)
     return n / max(times)
@@ -76,100 +114,381 @@ def speed(model: dict, measured_per_processor: float) -> float:
     return measured_per_processor / float(model["reference"]["work_per_processor"])
 
 
-# --- the model (dec 1) -----------------------------------------------------------------------------------
+# --- host, allotment, state ------------------------------------------------------------------------------
 
 @dataclass
-class Point:
-    rate: int
-    sessions: int
-    processes: dict
-    bound: str
-    utilisation: dict = field(default_factory=dict)
+class Host:
+    processors: int
+    speed: float = 1.0
+    memory_mib: int = 0
+    swap_mib: int = 0
+
+
+@dataclass
+class Allotment:
+    """What one part is given (ADR-0051 dec 3)."""
+    processes: int = 1
+    weight: float = 1.0
+    cpu_limit: float | None = None       # cores; None: no limit
+    memory_mib: float | None = None      # None: what its state needs
+    swap_mib: float | None = None
+    bound: int | None = None             # the work it holds at once (the ingest path's readings in flight)
+    connections: int | None = None       # the edge's, from its clients
+    upstream: int | None = None          # the edge's, to the ingest path
+    memory_state_mib: float | None = None  # the peak memory state it was sized from
+
+
+@dataclass
+class PartState:
+    cores: float = 0.0
+    cpu_wait: float = 0.0
+    memory_mib: float = 0.0
+    swap_mib: float = 0.0
+    memory_wait: float = 0.0
+    queue: float = 0.0
+    served: float = 0.0
+    utilisation: float = 0.0
+    killed: bool = False
+
+
+@dataclass
+class State:
+    """The platform's state in one second."""
+    rate: float
+    admitted: float = 0.0
+    refused: float = 0.0
+    in_flight: float = 0.0
     p95_ms: float = 0.0
-    extrapolated: bool = False
+    outside: float = 0.0
+    connections: float = 0.0
+    connections_refused: float = 0.0
+    free_cores: float = 0.0
+    parts: dict = field(default_factory=dict)
 
 
-def utilisation(model: dict, rate: float, processes: dict, sessions: int, processors: int, spd: float) -> dict:
-    """Each bounding resource's utilisation at ``rate`` readings/s: the host's processors, and each part
-    whose processes carry the readings."""
+# --- one step --------------------------------------------------------------------------------------------
+
+def _water_fill(demand: dict, weight: dict, total: float) -> dict:
+    """Share ``total`` among ``demand`` by ``weight``, no part above its demand."""
+    give = {k: 0.0 for k in demand}
+    active = {k for k, d in demand.items() if d > 1e-12}
+    left = total
+    while active and left > 1e-12:
+        w = sum(weight[k] for k in active)
+        done = set()
+        for k in active:
+            g = min(left * weight[k] / w, demand[k] - give[k])
+            give[k] += g
+            if demand[k] - give[k] <= 1e-12:
+                done.add(k)
+        left = total - sum(give.values())
+        if not done:
+            break
+        active -= done
+    return give
+
+
+def step(model: dict, host: Host, allot: dict, rate: float, prev: State | None) -> State:
     parts = model["parts"]
-    cores = sum(float(p["cpu_at_rest"]) + float(p["cpu_per_reading"]) * rate for p in parts.values())
-    # The measured journey is one session at work; sessions are idle most of their life (ADR-0050 premise
-    # 11), and how many work at once is not measured (ADR-0051 Deferred).
-    cores += float(model["sessions"]["cpu_per_session"]) if sessions else 0.0
-    u = {"processors": cores / (processors * spd)}
-    for name, p in parts.items():
-        if "per_process" in p:
-            u[name] = rate / (int(processes.get(p["var"], 1)) * float(p["per_process"]) * spd)
-    return u
-
-
-def p95_ms(model: dict, u: float) -> float:
     lat = model["latency"]
-    if u >= 1:
-        return math.inf
-    return float(lat["base_ms"]) + float(lat["slope_ms"]) * u / (1 - u)
+    s = State(rate=rate)
+    pq = {k: (prev.parts[k].queue if prev else 0.0) for k in parts}
+    p_in_flight = prev.in_flight if prev else 0.0
 
+    # The edge terminates at most what its processor allows; past that, clients wait in the kernel's accept
+    # queue, outside the platform. Of what it takes, what fits under the ingest path's bound is admitted, the
+    # rest refused.
+    ingest, edge = model["ingest"]["part"], model["ingest"]["edge"]
+    e = parts[edge]
+    e_cores = min(allot[edge].cpu_limit or host.processors, host.processors)
+    taken = min(rate, e_cores * host.speed / (float(e["work"]) + float(parts[ingest].get("work_refused", 0.0))))
+    s.outside = rate - taken
+    bound = allot[ingest].bound
+    room = math.inf if bound is None else max(0.0, bound - p_in_flight)
+    served_prev = prev.parts[ingest].served if prev else 0.0
+    admitted = min(taken, room / TICK + served_prev)
+    s.admitted, s.refused = admitted, taken - admitted
 
-def max_rate(model: dict, processes: dict, sessions: int, processors: int, spd: float) -> Point:
-    """The highest rate this configuration carries within the pass criteria, and what bounds it."""
-    limit = float(model["criteria"]["p95_ms"])
+    # Each part's arrivals: the ingest path's parts take the offered and admitted readings; the stream's
+    # parts what the ingest path served (the previous second's, a fluid lag of one step).
+    arrivals = {}
+    for k, p in parts.items():
+        if p.get("path") == "edge":
+            arrivals[k] = taken
+        elif p.get("path") == "ingest":
+            arrivals[k] = admitted
+        else:
+            arrivals[k] = served_prev
 
-    def ok(r: float) -> bool:
-        return p95_ms(model, max(utilisation(model, r, processes, sessions, processors, spd).values())) <= limit
+    # Essential processor demand, capped by processes and limits.
+    demand, cap = {}, {}
+    for k, p in parts.items():
+        a = allot[k]
+        want = arrivals[k] + pq[k] / TICK
+        refused = s.refused if p.get("path") in ("edge", "ingest") else 0.0
+        d = float(p["rest"]) + float(p["work"]) * want + float(p.get("work_refused", 0.0)) * refused
+        c = a.processes * float(p.get("per_process", math.inf))
+        wall = float(p.get("wait_s", 0.0))
+        if wall > 0:
+            # A member waiting on a store per message uses the processor only for its work's share of it.
+            w = float(p["work"]) / host.speed
+            c = min(c, float(p["rest"]) / host.speed + a.processes * w / (w + wall))
+        if a.cpu_limit is not None:
+            c = min(c, a.cpu_limit)
+        cap[k] = c
+        demand[k] = min(d / host.speed, c)
+    total = host.processors
+    got = _water_fill(demand, {k: allot[k].weight for k in parts}, total)
+    free = total - sum(got.values())
+    over = _water_fill({k: min(float(parts[k].get("over", 0.0)) * free, cap[k] - got[k]) for k in parts},
+                       {k: allot[k].weight for k in parts}, free)
+    s.free_cores = free - sum(over.values())
 
-    lo, hi = 0.0, 1.0
-    while ok(hi) and hi < 1e7:
-        lo, hi = hi, hi * 2
-    for _ in range(40):
-        mid = (lo + hi) / 2
-        lo, hi = (mid, hi) if ok(mid) else (lo, mid)
-    u = utilisation(model, lo, processes, sessions, processors, spd)
-    bound = max(u, key=u.get)
-    checked = model["checked"]
-    extrapolated = not (checked["processors_min"] <= processors <= checked["processors_max"]
-                        and checked["rate_max"] >= lo)
-    return Point(int(lo), sessions, dict(processes), bound, {k: round(v, 3) for k, v in u.items()},
-                 round(p95_ms(model, max(u.values())), 1), extrapolated)
+    in_flight = p_in_flight
+    for k, p in parts.items():
+        a = allot[k]
+        ps = PartState()
+        ps.cpu_wait = max(0.0, (float(p["rest"]) + float(p["work"]) * (arrivals[k] + pq[k] / TICK)) / host.speed
+                          - got[k])
+        ps.cores = got[k] + over[k]
+        # Memory: its base, what the rate adds, what its queue holds.
+        q_items = pq[k] if p.get("path") is None else (p_in_flight if p.get("path") == "ingest" else 0.0)
+        need = (float(p["memory_base_mib"])
+                + float(p.get("memory_per_process_mib", 0.0)) * (a.processes - int(p.get("measured_processes", 1)))
+                + float(p.get("memory_per_rate_kib", 0.0)) * (arrivals[k] - model["reference_rate"]) / 1024
+                + float(p.get("memory_per_item_kib", 0.0)) * q_items / 1024)
+        if p.get("path") == "edge" and prev is not None:
+            need += float(p.get("memory_per_connection_kib", 0.0)) * prev.connections / 1024
+        limit = a.memory_mib if a.memory_mib is not None else need
+        ps.memory_mib = min(need, limit)
+        ps.swap_mib = max(0.0, need - limit)
+        swap_limit = a.swap_mib if a.swap_mib is not None else math.inf
+        ps.killed = ps.swap_mib > swap_limit + 1e-9
+        # The share of its working memory in swap is the share of its time it waits on memory.
+        hot = float(p.get("memory_hot_share", 1.0))
+        ps.memory_wait = 0.0 if need <= 0 else min(1.0, hot * ps.swap_mib / need * float(model["memory"]["swap_slowdown"]))
+        effective = (got[k] + over[k] * float(p.get("over_useful", 0.0))) * host.speed * (1 - ps.memory_wait)
+        if ps.killed:
+            effective = 0.0
+        work = float(p["work"])
+        cpu_rate = max(0.0, effective - float(p["rest"])) / work if work > 0 else math.inf
+        wall = float(p.get("wait_s", 0.0))
+        wall_rate = a.processes / (work / host.speed + wall) if wall > 0 else math.inf
+        want = arrivals[k] + pq[k] / TICK
+        ps.served = min(want, cpu_rate, wall_rate)
+        if p.get("path") == "ingest":
+            in_flight = max(0.0, p_in_flight + (admitted - ps.served) * TICK)
+            ps.queue = in_flight
+        elif p.get("path") is None:
+            ps.queue = max(0.0, pq[k] + (arrivals[k] - ps.served) * TICK)
+        s.parts[k] = ps
 
-
-def candidates(model: dict, processors: int) -> list[dict]:
-    """Every process configuration worth evaluating: each process-run part from one process up to one per
-    processor; a process beyond the processors adds no processor to the work."""
-    out = [{}]
-    for p in model["parts"].values():
-        if "per_process" not in p:
+    s.in_flight = in_flight
+    thru = max(s.parts[ingest].served, 1e-9)
+    # Saturation: a part on the ingest path whose demand nears the processor it can get queues before its
+    # fluid backlog grows: its wait is its service time times rho / (1 - rho), times the measured
+    # variability of the work (the M/G/1 mean wait).
+    # The edge's wait is in the kernel's accept queue, before it holds a connection; the ingest path's is
+    # inside the platform.
+    wait_ms = {"edge": 0.0, "ingest": 0.0}
+    for k, p in parts.items():
+        where = p.get("path")
+        if where not in wait_ms:
             continue
-        out = [{**c, p["var"]: n} for c in out for n in range(1, processors + 1)]
+        can = min(cap[k], got[k] + s.free_cores)
+        rho = demand[k] / can if can > 0 else math.inf
+        s.parts[k].utilisation = rho
+        if rho >= 1:
+            # Saturated: the edge's clients queue without bound in the kernel; on the ingest path the
+            # readings in flight are the queue, and its state carries the wait (Little's law below).
+            if where == "edge":
+                wait_ms[where] = math.inf
+            continue
+        service_ms = 1000 * float(p["work"]) / host.speed / max(1e-9, min(1.0, float(p.get("per_process", 1.0))))
+        wait_ms[where] += service_ms * rho / (1 - rho) * float(lat["variability"])
+    inside_ms = float(lat["base_ms"]) + wait_ms["ingest"] + 1000 * in_flight / thru
+    mean_ms = inside_ms + wait_ms["edge"]
+    s.p95_ms = mean_ms * float(lat["tail"])
+    # The edge's connections: every request the clients hold, admitted ones for their latency, refused ones
+    # for the time a refusal takes.
+    s.connections = (s.admitted * min(inside_ms, 1e6) + s.refused * float(lat["refusal_ms"])) / 1000 \
+        + float(model["ingest"].get("idle_connections", 0.0))
+    edge = model["ingest"]["edge"]
+    if allot[edge].connections is not None:
+        s.connections_refused = max(0.0, s.connections - allot[edge].connections)
+    return s
+
+
+def run(model: dict, host: Host, allot: dict, rate: float, steps: int = SETTLE) -> list[State]:
+    states, prev = [], None
+    for _ in range(steps):
+        prev = step(model, host, allot, rate, prev)
+        states.append(prev)
+    return states
+
+
+# --- the pass criteria -----------------------------------------------------------------------------------
+
+@dataclass
+class Verdict:
+    ok: bool
+    bound: str
+    states: list
+
+
+def judge(model: dict, states: list[State], *, refusals_allowed: bool = False) -> Verdict:
+    """Whether a run meets the pass criteria, and the part that stops it: no part killed, no connection
+    refused, no consumer falling behind, the ingest p95 within the criteria; at the load carried no reading
+    refused, past it every refusal clean."""
+    crit = model["criteria"]
+    tail = states[len(states) // 2:]
+    last = tail[-1]
+    for k, ps in last.parts.items():
+        if any(s.parts[k].killed for s in tail):
+            return Verdict(False, f"{k}: memory", states)
+    if any(s.connections_refused > 0 for s in tail):
+        return Verdict(False, "edge: connections", states)
+    for k, p in model["parts"].items():
+        if p.get("path") is None:
+            q0, q1 = tail[0].parts[k].queue, last.parts[k].queue
+            if (q1 - q0) / (len(tail) * TICK) > float(crit["lag_growth_per_second"]):
+                return Verdict(False, f"{k}: falls behind", states)
+    if not refusals_allowed and last.refused > 1e-6:
+        return Verdict(False, f"{model['ingest']['part']}: bound", states)
+    if last.p95_ms > float(crit["p95_ms"]):
+        waits = {k: ps.cpu_wait + ps.memory_wait for k, ps in last.parts.items()}
+        return Verdict(False, f"{max(waits, key=waits.get)}: latency", states)
+    return Verdict(True, "", states)
+
+
+def capacity(model: dict, host: Host, allot: dict) -> tuple[int, str]:
+    """The highest rate the allotment carries within the pass criteria, and the part that stops it above."""
+    lo, hi = 0.0, 1.0
+    while judge(model, run(model, host, allot, hi)).ok and hi < 1e6:
+        lo, hi = hi, hi * 2
+    for _ in range(14):
+        mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if judge(model, run(model, host, allot, mid)).ok else (lo, mid)
+    return int(lo), judge(model, run(model, host, allot, hi)).bound
+
+
+# --- the evaluation (dec 3, 5, 7) ------------------------------------------------------------------------
+
+def allotment(model: dict, processes: dict, host: Host) -> dict:
+    """The allotments for these process counts, before the evaluation sizes their memory and bounds."""
+    out = {}
+    for k, p in model["parts"].items():
+        out[k] = Allotment(processes=int(processes.get(p.get("var"), 1)) if p.get("var") else 1)
     return out
 
 
-def front(model: dict, processors: int, spd: float, sessions_for: callable) -> list[Point]:
-    """The front of rate against notebook sessions (dec 2): each configuration leaves room for the sessions
-    its memory allows (``sessions_for(processes)``, the resource budget's) and carries its rate beside
-    them; the points no other point beats on both, each carrying readings."""
+def peak(states: list[State], k: str) -> float:
+    return max(s.parts[k].memory_mib + s.parts[k].swap_mib for s in states)
+
+
+@dataclass
+class Evaluation:
+    rate: int
+    sessions: int
+    allot: dict
+    bound_by: str
+    gradient: dict = field(default_factory=dict)
+    states: dict = field(default_factory=dict)
+    extrapolated: bool = False
+
+
+def size(model: dict, host: Host, allot: dict, rate: int) -> dict:
+    """The allotments' memory, bound and connections from the states (dec 7): the ingest path's bound, the
+    most readings in flight whose p95 meets the criteria at ``rate``; each part's memory, its peak at that
+    rate and at the heaviest load the edge takes past it; the edge's connections, its peak there."""
+    crit_ms = float(model["criteria"]["p95_ms"])
+    ingest, edge = model["ingest"]["part"], model["ingest"]["edge"]
+    sized = copy.deepcopy(allot)
+    # The bound: the in-flight state at the rate where the p95 reaches the criteria (Little's law in the
+    # model's own latency), from the throughput the ingest path reaches at ``rate``.
+    at = run(model, host, sized, rate)[-1]
+    thru = at.parts[ingest].served
+    mean_ms = crit_ms / float(model["latency"]["tail"]) - float(model["latency"]["base_ms"])
+    sized[ingest].bound = max(1, int(thru * mean_ms / 1000))
+    # The edge's processor: the least that keeps the capacity, so that past it the edge takes no processor
+    # the admitted readings need (ADR-0051 dec 7).
+    sized[edge].cpu_limit = edge_limit(model, host, sized, rate)
+    # Past capacity: as much as the edge can take with that processor, every refusal clean.
+    past = run(model, host, sized, 2 * edge_ceiling(model, host, sized[edge].cpu_limit))
+    carried = run(model, host, sized, rate)
+    headroom = float(model["memory"]["headroom"])
+    for k in model["parts"]:
+        sized[k].memory_state_mib = max(peak(carried, k), peak(past, k))
+        sized[k].memory_mib = sized[k].memory_state_mib * headroom
+        sized[k].swap_mib = float(model["parts"][k].get("cold_mib", 0.0))
+    sized[edge].connections = int(math.ceil(max(s.connections for s in past + carried) * headroom))
+    # To the ingest path: every reading in flight and every refusal under way.
+    refusal_s = float(model["latency"]["refusal_ms"]) / 1000
+    sized[edge].upstream = int(math.ceil(max(s.in_flight + s.refused * refusal_s for s in past + carried)
+                                         * headroom))
+    return sized
+
+
+def edge_ceiling(model: dict, host: Host, cores: float | None = None) -> float:
+    """The most requests per second the edge can take with ``cores`` (every processor when None), at its
+    work per request and the ingest path's per refusal. Past it, clients wait in the kernel's queue."""
+    edge, ingest = model["ingest"]["edge"], model["ingest"]["part"]
+    per = float(model["parts"][edge]["work"]) + float(model["parts"][ingest].get("work_refused", 0.0))
+    return min(cores or host.processors, host.processors) * host.speed / per
+
+
+def edge_limit(model: dict, host: Host, allot: dict, rate: int) -> float:
+    """The least processor for the edge at which the allotment still carries ``rate``: from what its
+    requests need at that rate up, in steps of a hundredth of a processor."""
+    edge = model["ingest"]["edge"]
+    need = float(model["parts"][edge]["work"]) * rate / host.speed
+    trial = copy.deepcopy(allot)
+    cores = max(0.01, math.ceil(need * 100) / 100)
+    while cores < host.processors:
+        trial[edge].cpu_limit = cores
+        if judge(model, run(model, host, trial, rate)).ok:
+            return cores
+        cores = round(cores + 0.01, 2)
+    return float(host.processors)
+
+
+def candidates(model: dict, processors: int) -> list[dict]:
+    vars_ = sorted({p["var"] for p in model["parts"].values() if p.get("var")})
+    return [dict(zip(vars_, combo)) for combo in itertools.product(range(1, processors + 1), repeat=len(vars_))]
+
+
+def evaluate(model: dict, host: Host, sessions_for, objective: str = "rate") -> tuple[Evaluation, list]:
+    """Every process configuration sized from its states, the front of rate against sessions, and the point
+    the objective chooses (dec 2, 3, 7)."""
     points = []
-    for procs in candidates(model, processors):
-        n = sessions_for(procs)
+    for procs in candidates(model, host.processors):
+        base = allotment(model, procs, host)
+        rate, _ = capacity(model, host, base)
+        if rate <= 0:
+            continue
+        sized = size(model, host, base, rate)
+        rate, why = capacity(model, host, sized)
+        if rate <= 0:
+            continue
+        n = sessions_for(procs, sized)
         if n >= 1:
-            p = max_rate(model, procs, n, processors, spd)
-            if p.rate > 0:
-                points.append(p)
-    best = []
-    for p in sorted(points, key=lambda p: (-p.sessions, -p.rate, sum(p.processes.values()))):
-        if not any(q.sessions >= p.sessions and q.rate >= p.rate for q in best):
-            best.append(p)
-    return sorted(best, key=lambda p: p.sessions)
+            points.append(Evaluation(rate, n, sized, why, states={"processes": procs}))
+    front = []
+    for p in sorted(points, key=lambda p: (-p.sessions, -p.rate, sum(p.states["processes"].values()))):
+        if not any(q.sessions >= p.sessions and q.rate >= p.rate for q in front):
+            front.append(p)
+    front.sort(key=lambda p: p.sessions)
+    return choose(front, objective), front
 
 
-def choose(points: list[Point], objective: str) -> Point:
+def choose(points: list[Evaluation], objective: str) -> Evaluation:
     """The operator's point on the front (dec 2): ``rate`` the highest rate beside one session (the default),
     ``sessions:N`` the highest rate beside N sessions, ``rate:R`` the most sessions at R readings/s or more."""
     if not points:
-        raise ValueError("no configuration carries one notebook session on these resources")
+        raise ValueError("no allotment carries one notebook session on these resources")
     kind, _, arg = (objective or "rate").partition(":")
     if kind == "rate" and not arg:
-        return max((p for p in points if p.sessions >= 1), key=lambda p: (p.rate, -sum(p.processes.values())))
+        return max(points, key=lambda p: (p.rate, -sum(p.states["processes"].values())))
     if kind == "sessions":
         fit = [p for p in points if p.sessions >= int(arg)]
         if not fit:
@@ -183,20 +502,20 @@ def choose(points: list[Point], objective: str) -> Point:
     raise ValueError(f"objective {objective!r}: 'rate', 'sessions:N' or 'rate:R'")
 
 
-def in_flight(model: dict, rate: int) -> int:
-    """The requests in flight on the ingest path at ``rate`` within the pass criteria: the rate times the
-    latency (Little's law), the latency at most the criteria's p95. The connections the edge keeps to the
-    service, so that none closes and reopens under the load the deployment carries."""
-    return max(1, math.ceil(rate * float(model["criteria"]["p95_ms"]) / 1000))
-
-
-def gradient(model: dict, point: Point, processors: int, spd: float) -> dict:
-    """What one more of each resource adds to the chosen point's rate (dec 5): a processor, and a process of
-    each process-run part; memory adds sessions, which the budget reports."""
+def gradient(model: dict, host: Host, point: Evaluation) -> dict:
+    """What one more processor, or one more process of each process-run part, adds to the chosen point's
+    rate (dec 5)."""
     base = point.rate
-    out = {"processor": max_rate(model, point.processes, point.sessions, processors + 1, spd).rate - base}
-    for p in model["parts"].values():
-        if "per_process" in p:
-            more = {**point.processes, p["var"]: int(point.processes.get(p["var"], 1)) + 1}
-            out[p["var"]] = max_rate(model, more, point.sessions, processors, spd).rate - base
+    more = Host(host.processors + 1, host.speed, host.memory_mib, host.swap_mib)
+    out = {"processor": capacity(model, more, point.allot)[0] - base}
+    for k, p in model["parts"].items():
+        if p.get("var"):
+            a = copy.deepcopy(point.allot)
+            a[k].processes += 1
+            out[p["var"]] = capacity(model, host, a)[0] - base
     return out
+
+
+def extrapolated(model: dict, host: Host, rate: int) -> bool:
+    c = model["checked"]
+    return not (c["processors_min"] <= host.processors <= c["processors_max"] and rate <= c["rate_max"])

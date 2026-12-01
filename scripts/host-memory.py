@@ -235,6 +235,19 @@ def processes(need: dict, capacity: int) -> dict:
     return out
 
 
+def state_need(need: dict, model: dict, allot: dict | None) -> dict:
+    """``need`` with each service the model holds alone taking its memory state at the chosen allotment: what
+    its rate, its queue and its connections add to its measured need (ADR-0051 dec 1, 7)."""
+    if not allot:
+        return need
+    services = dict(need["services"])
+    for k, p in model["parts"].items():
+        if len(p["services"]) == 1 and p["services"][0] in services and allot[k].memory_state_mib is not None:
+            name = p["services"][0]
+            services[name] = {**services[name], "resident_mib": allot[k].memory_state_mib}
+    return {**need, "services": services}
+
+
 def pool_mib(need: dict, host_mib: int, swap_mib: int, counts: dict, profiles: set[str] | None) -> int:
     """The notebook pool the host leaves with these process counts (ADR-0050 dec 4)."""
     limits = platform_limits(running(counted(need, counts), profiles), swap_mib)
@@ -243,25 +256,40 @@ def pool_mib(need: dict, host_mib: int, swap_mib: int, counts: dict, profiles: s
 
 def evaluate(need: dict, model: dict, host_mib: int, swap_mib: int, *, processors: int, speed: float,
              objective: str = "rate", profiles: set[str] | None = None):
-    """The deployment's point on the front of rate against notebook sessions (ADR-0051 dec 2, 3), and the
-    front: the model's rate for each ingest-path configuration beside the sessions its memory leaves room
-    for. ``ValueError`` when no configuration leaves room for one session."""
+    """The deployment's point on the front of rate against notebook sessions (ADR-0051 dec 2, 3, 7), and the
+    front: each process configuration's allotments sized from the model's states, beside the sessions its
+    memory leaves room for. ``ValueError`` when no configuration leaves room for one session."""
     least = guarantees(need)["authoring"]
     users = processes(need, int(need["reference"]["readings_per_second"]))
+    host = performance_model.Host(processors, speed, host_mib, swap_mib)
 
-    def sessions_for(procs: dict) -> int:
-        pool = pool_mib(need, host_mib, swap_mib, {**users, **procs}, profiles)
+    def sessions_for(procs: dict, allot: dict) -> int:
+        pool = pool_mib(state_need(need, model, allot), host_mib, swap_mib, {**users, **procs}, profiles)
         return pool // least if pool >= least else 0
 
-    front = performance_model.front(model, processors, speed, sessions_for)
-    return performance_model.choose(front, objective), front
+    return performance_model.evaluate(model, host, sessions_for, objective)
+
+
+def admission(model: dict, point, processors: int) -> dict:
+    """The ingest path's bound and the edge's sizing at the chosen allotment (ADR-0052 dec 2, 3): each
+    ingestion process's share of the readings in flight; per edge worker, one per processor, its share of
+    the connections from the clients and of those to the service, a descriptor for each and those the worker
+    holds of its own (listening sockets, logs)."""
+    ingest, edge = model["ingest"]["part"], model["ingest"]["edge"]
+    a = point.allot
+    clients = math.ceil(a[edge].connections / processors)
+    upstream = math.ceil(a[edge].upstream / processors)
+    return {"INGESTION_IN_FLIGHT_PER_PROCESS": str(math.ceil(a[ingest].bound / a[ingest].processes)),
+            "INGESTION_EDGE_UPSTREAM_KEEPALIVE": str(upstream),
+            "INGESTION_EDGE_WORKER_CONNECTIONS": str(clients + upstream),
+            "INGESTION_EDGE_OPEN_FILES": str(clients + upstream + int(model["parts"][edge]["descriptors_own"]))}
 
 
 def budget(need: dict, host_mib: int, swap_mib: int, driver: str = "systemd", *, processors: int,
            speed: float = 1.0, objective: str = "rate", profiles: set[str] | None = None,
            model: dict | None = None) -> dict:
     """Every variable of the budget, by name, with the services of ``profiles`` running (None: every one),
-    at the point the performance model chooses for ``objective`` on processors of ``speed`` (ADR-0051).
+    at the allotment the performance model chooses for ``objective`` on processors of ``speed`` (ADR-0051).
     ``ValueError`` when the platform and one authoring session do not fit the host."""
     model = model or performance_model.load()
     least = guarantees(need)
@@ -271,8 +299,8 @@ def budget(need: dict, host_mib: int, swap_mib: int, driver: str = "systemd", *,
     except ValueError:
         point = None
     users = processes(need, point.rate if point else int(need["reference"]["readings_per_second"]))
-    counts = {**users, **(point.processes if point else {})}
-    sized = counted(need, counts)
+    counts = {**users, **(point.states["processes"] if point else {})}
+    sized = counted(state_need(need, model, point.allot if point else None), counts)
     limits = platform_limits(running(sized, profiles), swap_mib)
     reserve = reserve_mib(need)
     resident = sum(mem for mem, _ in limits.values())
@@ -297,10 +325,10 @@ def budget(need: dict, host_mib: int, swap_mib: int, driver: str = "systemd", *,
     for profile, mib in least.items():
         out[session_var(profile)] = str(mib)
     out["NOTEBOOK_CGROUP_PARENT"] = POOL_SLICE if driver == "systemd" else POOL_PATH
-    # The capacities the tenants' caps are shares of (ADR-0049 dec 14), at the chosen point (ADR-0051 dec 3).
+    # The capacities the tenants' caps are shares of (ADR-0049 dec 14), at the chosen allotment (ADR-0051 dec 3).
     out["INGEST_CAPACITY_READINGS_PER_SECOND"] = str(point.rate)
-    out["INGESTION_EDGE_UPSTREAM_KEEPALIVE"] = str(performance_model.in_flight(model, point.rate))
     out.update({k: str(v) for k, v in counts.items()})
+    out.update(admission(model, point, processors))
     out["NOTEBOOK_SESSION_CAPACITY"] = str(pool // least["authoring"])
     return out
 
@@ -450,10 +478,12 @@ def main() -> int:
                         profiles=profiles, model=model)
         point, front = evaluate(need, model, host, swap, processors=processors, speed=spd, objective=goal,
                                 profiles=profiles)
-        more = performance_model.gradient(model, point, processors, spd)
-        print(f"host-memory: objective {goal}; processors at {spd:.2f} of the reference; bounded by {point.bound} "
-              f"(utilisation {point.utilisation}); one more adds {more} readings/s"
-              + ("; EXTRAPOLATED beyond the resources the model was checked over" if point.extrapolated else ""),
+        machine = performance_model.Host(processors, spd, host, swap)
+        more = performance_model.gradient(model, machine, point)
+        extra = performance_model.extrapolated(model, machine, point.rate)
+        print(f"host-memory: objective {goal}; processors at {spd:.2f} of the reference; above "
+              f"{point.rate} readings/s bounded by {point.bound_by}; one more adds {more} readings/s"
+              + ("; EXTRAPOLATED beyond the resources the model was checked over" if extra else ""),
               file=sys.stderr)
         print("host-memory: front " + ", ".join(f"{q.sessions} sessions {q.rate}/s" for q in front), file=sys.stderr)
         if a.print:
