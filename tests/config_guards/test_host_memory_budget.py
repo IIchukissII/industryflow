@@ -230,13 +230,17 @@ def test_a_larger_host_gives_the_pool_what_it_adds():
 
 
 def test_a_host_without_room_for_one_session_is_refused_naming_what_it_lacks():
-    """ADR-0050 dec 4: the platform, the reserve and one authoring session's guarantee, or nothing starts."""
-    limits = sum(mem for mem, _ in host_memory.platform_limits(NEED, LARGE_SWAP_MIB).values())
-    base = limits + host_memory.reserve_mib(NEED)
+    """ADR-0050 dec 4: the platform, the reserve and one authoring session's guarantee, or nothing starts. The
+    platform's memory is its states' at the allotment (ADR-0051 dec 7): on the floor host it leaves a pool;
+    a host smaller by that pool beyond one session's guarantee holds exactly one, one MiB less none."""
+    floor = NEED["floor"]
+    swap = int(floor["swap_mib"])
     least = host_memory.guarantees(NEED)["authoring"]
+    pool = int(host_memory.budget(NEED, int(floor["memory_mib"]), swap, processors=CPUS)["NOTEBOOK_MEMORY_SHARE_MIB"])
+    exact = int(floor["memory_mib"]) - (pool - least)
     with pytest.raises(ValueError, match="it lacks 1 MiB of memory"):
-        host_memory.budget(NEED, base + least - 1, LARGE_SWAP_MIB, processors=CPUS)
-    assert host_memory.budget(NEED, base + least, LARGE_SWAP_MIB, processors=CPUS)["NOTEBOOK_MEMORY_SHARE_MIB"] == str(least)
+        host_memory.budget(NEED, exact - 1, swap, processors=CPUS)
+    assert host_memory.budget(NEED, exact, swap, processors=CPUS)["NOTEBOOK_MEMORY_SHARE_MIB"] == str(least)
 
 
 def test_the_smallest_deployment_holds_the_platform_and_one_session():
@@ -341,6 +345,9 @@ def test_the_ingest_bound_and_the_edge_come_from_the_evaluated_allotment():
     assert out["INGESTION_EDGE_WORKER_CONNECTIONS"] == str(clients + upstream)
     assert int(out["INGESTION_EDGE_OPEN_FILES"]) >= clients + upstream
     assert out["INGEST_CAPACITY_READINGS_PER_SECOND"] == str(point.rate)
+    # The edge's processor: the least that keeps the capacity, below the host's.
+    assert out["INGESTION_EDGE_CPUS"] == f"{a[edge].cpu_limit:.2f}"
+    assert 0 < float(out["INGESTION_EDGE_CPUS"]) < CPUS
 
 
 def test_the_chart_gives_a_pod_the_reference_deployments_allotment():

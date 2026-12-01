@@ -29,8 +29,9 @@ Stateful dependencies (in-cluster where inCluster=true):
 {{- $ing := index .Values.apps "ingestion-service" }}
 {{- $hpa := $ing.hpa | default dict }}
 {{- $pods := int (ternary ($hpa.maxReplicas | default 1) ($ing.replicas | default 1) (eq ($hpa.enabled | default false) true)) }}
+{{- $held := mul (int $adm.INGESTION_IN_FLIGHT_PER_PROCESS) (int .Values.measuredResources.processes.INGESTION_WORKERS) }}
 
-Device ingress (ADR-0052 dec 3, 5): each ingestion pod holds {{ $adm.INGESTION_EDGE_UPSTREAM_KEEPALIVE }} readings
+Device ingress (ADR-0052 dec 3, 5): each ingestion pod holds {{ $held }} readings
 in flight and refuses the rest with 503. Size the ingress controller for {{ $pods }} pod(s), so it refuses
 before it runs out (ingress-nginx ConfigMap):
   max-worker-connections:         {{ mul (int $adm.INGESTION_EDGE_WORKER_CONNECTIONS) $pods }}

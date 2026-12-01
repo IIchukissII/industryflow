@@ -995,7 +995,7 @@ measuredResources:
     alert-service-detector: { requests: { memory: 68Mi }, limits: { memory: 135Mi } }
     api-gateway: { requests: { memory: 182Mi }, limits: { memory: 254Mi } }
     frontend: { requests: { memory: 22Mi }, limits: { memory: 28Mi } }
-    ingestion-service: { requests: { memory: 79Mi }, limits: { memory: 140Mi } }
+    ingestion-service: { requests: { memory: 91Mi }, limits: { memory: 153Mi } }
     kafka: { requests: { memory: 567Mi }, limits: { memory: 995Mi } }
     kafka-exporter: { requests: { memory: 34Mi }, limits: { memory: 37Mi } }
     minio: { requests: { memory: 407Mi }, limits: { memory: 488Mi } }
@@ -1034,8 +1034,8 @@ measuredResources:
     INGESTION_WORKERS: "1"
     ML_SERVICE_WORKERS: "1"
   admission:
-    INGESTION_IN_FLIGHT_PER_PROCESS: "97"
-    INGESTION_EDGE_UPSTREAM_KEEPALIVE: "36"
-    INGESTION_EDGE_WORKER_CONNECTIONS: "77"
-    INGESTION_EDGE_OPEN_FILES: "77"
+    INGESTION_IN_FLIGHT_PER_PROCESS: "113"
+    INGESTION_EDGE_UPSTREAM_KEEPALIVE: "81"
+    INGESTION_EDGE_WORKER_CONNECTIONS: "170"
+    INGESTION_EDGE_OPEN_FILES: "170"
 # <<< measured resources <<<

@@ -78,3 +78,9 @@ def test_compose_renders_both_templates_with_the_derived_variables_only():
         assert env[var] == f"${{{var}:?run scripts/host-memory.py}}"
     used = set(re.findall(r"\$\{(\w+)\}", CONF + MAIN))
     assert used == set(SIZED), used
+
+
+def test_compose_limits_the_edge_to_the_processor_the_model_derives():
+    """ADR-0051 dec 7: past capacity the edge takes no processor the admitted readings need."""
+    edge = yaml.safe_load((ROOT / "docker-compose.yml").read_text())["services"]["ingestion-edge"]
+    assert edge["cpus"] == "${INGESTION_EDGE_CPUS:?run scripts/host-memory.py}"

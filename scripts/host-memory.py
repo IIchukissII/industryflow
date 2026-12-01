@@ -254,6 +254,15 @@ def pool_mib(need: dict, host_mib: int, swap_mib: int, counts: dict, profiles: s
     return host_mib - sum(mem for mem, _ in limits.values()) - reserve_mib(need)
 
 
+class Shortfall(ValueError):
+    """No allotment leaves room for one session: the one that comes closest, its process counts and its
+    allotments, whose memory states say what the host lacks."""
+
+    def __init__(self, message: str, processes: dict, allot: dict):
+        super().__init__(message)
+        self.processes, self.allot = processes, allot
+
+
 def evaluate(need: dict, model: dict, host_mib: int, swap_mib: int, *, processors: int, speed: float,
              objective: str = "rate", profiles: set[str] | None = None):
     """The deployment's point on the front of rate against notebook sessions (ADR-0051 dec 2, 3, 7), and the
@@ -263,11 +272,20 @@ def evaluate(need: dict, model: dict, host_mib: int, swap_mib: int, *, processor
     users = processes(need, int(need["reference"]["readings_per_second"]))
     host = performance_model.Host(processors, speed, host_mib, swap_mib)
 
+    seen = []
+
     def sessions_for(procs: dict, allot: dict) -> int:
         pool = pool_mib(state_need(need, model, allot), host_mib, swap_mib, {**users, **procs}, profiles)
+        seen.append((pool, procs, allot))
         return pool // least if pool >= least else 0
 
-    return performance_model.evaluate(model, host, sessions_for, objective)
+    try:
+        return performance_model.evaluate(model, host, sessions_for, objective)
+    except ValueError as e:
+        if not seen:
+            raise
+        _, procs, allot = max(seen, key=lambda s: s[0])
+        raise Shortfall(str(e), procs, allot) from e
 
 
 def admission(model: dict, point, processors: int) -> dict:
@@ -293,14 +311,17 @@ def budget(need: dict, host_mib: int, swap_mib: int, driver: str = "systemd", *,
     ``ValueError`` when the platform and one authoring session do not fit the host."""
     model = model or performance_model.load()
     least = guarantees(need)
+    closest = None
     try:
         point, _ = evaluate(need, model, host_mib, swap_mib, processors=processors, speed=speed,
                             objective=objective, profiles=profiles)
-    except ValueError:
-        point = None
+    except Shortfall as e:
+        point, closest = None, e
     users = processes(need, point.rate if point else int(need["reference"]["readings_per_second"]))
-    counts = {**users, **(point.states["processes"] if point else {})}
-    sized = counted(state_need(need, model, point.allot if point else None), counts)
+    procs, allot = (point.states["processes"], point.allot) if point else \
+        ((closest.processes, closest.allot) if closest else ({}, None))
+    counts = {**users, **procs}
+    sized = counted(state_need(need, model, allot), counts)
     limits = platform_limits(running(sized, profiles), swap_mib)
     reserve = reserve_mib(need)
     resident = sum(mem for mem, _ in limits.values())
@@ -329,6 +350,9 @@ def budget(need: dict, host_mib: int, swap_mib: int, driver: str = "systemd", *,
     out["INGEST_CAPACITY_READINGS_PER_SECOND"] = str(point.rate)
     out.update({k: str(v) for k, v in counts.items()})
     out.update(admission(model, point, processors))
+    # The edge's processor, the least that keeps the capacity (ADR-0051 dec 7): a single host's, where the
+    # edge shares the processors with the platform.
+    out["INGESTION_EDGE_CPUS"] = f"{point.allot[model['ingest']['edge']].cpu_limit:.2f}"
     out["NOTEBOOK_SESSION_CAPACITY"] = str(pool // least["authoring"])
     return out
 
@@ -368,26 +392,30 @@ def heaps(need: dict, memory: dict, reserve: int) -> dict:
     return out
 
 
-def chart_admission(need: dict) -> dict:
-    """The reference deployment's ingest bound and edge sizing, the edge's as one worker's totals."""
+def chart_point(need: dict):
+    """The reference deployment's evaluated point (ADR-0051 dec 7): a pod carries the reference rate, its
+    memory the states its allotment holds there, its bound and edge sizing that allotment's."""
     model = performance_model.load()
     r = model["reference"]
     point, _ = evaluate(need, model, int(need["reference"]["host_mib"]), int(r["swap_mib"]),
                         processors=int(r["processors"]), speed=1.0)
-    return admission(model, point, processors=1)
+    return model, point
 
 
 def chart_resources(need: dict) -> dict:
     """The chart's memory (ADR-0050 dec 7), from the same measurement: for each measured service the chart
-    runs, its request, the resident part with its margin, and its limit, the resident and cold parts, since a
+    runs, its request, the resident part with its margin (a part the model holds alone, its memory state at
+    the reference deployment's allotment, ADR-0051 dec 7), and its limit, the resident and cold parts, since a
     node gives a workload no swap; an exec probe's processes beside both where the chart's probe runs
     inside the container (a Python interpreter, or another probe's measured part). Heaps and Postgres settings of the request, as on a single host of its memory
     limit; and each notebook profile's guarantee."""
     headroom, chart = float(need["headroom"]), need["chart"]
     probe = int(need["probe"]["python_mib"])
+    model, point = chart_point(need)
+    held_need = state_need(need, model, point.allot)
     services = {}
     for name in chart["services"]:
-        s = need["services"][name]
+        s = held_need["services"][name]
         extra = probe if name in chart["python_probes"] else (
             int(s.get("probe_mib", 0)) if name in chart.get("exec_probes", []) else 0)
         held = _held(need, float(s["resident_mib"]))
@@ -403,7 +431,7 @@ def chart_resources(need: dict) -> dict:
         # A pod's share of the readings in flight, and what one pod adds to the ingress controller's
         # connections, descriptors and kept-alive upstream connections: the reference deployment's
         # evaluated allotment, as a pod carries the reference rate (ADR-0052 dec 5).
-        "admission": chart_admission(need),
+        "admission": admission(model, point, processors=1),
     }
 
 

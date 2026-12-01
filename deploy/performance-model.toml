@@ -1,7 +1,11 @@
 # The performance model's parameters (ADR-0051; scripts/performance_model.py), identified from the probes of
-# the reference deployment: 4 processors at 3.1 GHz, 7765 MiB, main 7320ad31, sweep 6 (2026-12-01: rates
-# 450 to 1200 readings/s, 1 to 3 ingestion processes, 2 to 4 processors, every container's cgroup each
-# 2 s) and the admission runs of 2026-12-01 (bounds 25 to 250 in flight, 1050 readings/s offered).
+# the reference deployment: 4 processors at 3.1 GHz, 7765 MiB, main 7320ad31. Sweep 6 (2026-12-01: rates 450
+# to 900 readings/s, 1 to 3 ingestion processes, 2 to 4 processors as cpusets), sweep 7 (2026-12-01: rates 300
+# to 750, 1 and 2 ingestion processes, 0 to 2 processors taken by busy loops, the ingestion service's memory
+# 60 to 98 MiB), every container's cgroup each 2 s, the ingestion service's own request times, the detector's
+# lag each 5 s; the admission runs of 2026-12-01 (bounds 25 to 250 in flight, 1050 readings/s offered).
+# Processor and contention from sweep 7, checked on sweep 6; latency and the detector's wait fitted on two of
+# the three processor counts and checked on the third, each way.
 # Each part's memory at the reference rate is the resource budget's (deploy/host-memory.toml, ADR-0050);
 # what it adds with its rate, its queue and its connections is here.
 #
@@ -9,23 +13,33 @@
 #              its processors and swap (its memory is the budget's reference host_mib).
 # [criteria]   the pass criteria: the ingest p95 at the device (capacity.md); a consumer keeps up while
 #              its lag grows less than lag_growth_per_second.
-# [latency]    the ingest path's latency: base_ms at no load; variability, the M/G/1 factor of its wait;
-#              tail, its p95 over its mean while it holds its bound (2.6 to 2.9 at bounds 25 to 100);
-#              refusal_ms, the median time a refusal takes at the device (47 to 58 ms).
+# [contention] burst: the share of the busy processor time that competes at once (the host as c servers,
+#              M/M/c waiting at that share).
+# [latency]    the ingest path's latency at the device, mean and p95: a base, and per stage (each process,
+#              the stream's acknowledgement) the milliseconds its x / (1 - x) waiting costs; tail, the p95
+#              over the mean of a backlog's time while the path holds its bound (2.6 to 2.9 at bounds 25 to
+#              100); refusal_ms, the median time a refusal takes at the device (47 to 58 ms).
 # [memory]     headroom over a part's peak state; swap_slowdown, the share of its time a part waits per
-#              share of its working memory in swap.
-# [ingest]     which parts are the ingest path and its edge; idle_connections, the devices' connections
-#              held open between readings (an input of the deployment's fleet; 0: none counted).
+#              share of its working memory in swap (0.01 waited with 0.44 in swap).
+# [ingest]     which parts are the ingest path, its edge and the stream it writes to; idle_connections, the
+#              devices' connections held open between readings (an input of the deployment's fleet; 0:
+#              none counted).
 # [checked]    the resources and rates the model was checked over (dec 6).
 # [parts.<p>]  services: the budget's services the part is. rest, work: essential processor time at rest
-#              and per reading, in processors of the reference host; over: the share of the free processor
-#              it takes beyond them (Spark's batches, polling), which serves no reading; work_refused: per
-#              refused reading; per_process: the processors one of its processes can use; var: the
-#              variable carrying its process count; wait_s: per message, the wall time its member waits on
-#              a store; path: edge or ingest for the ingest path's parts, none for a consumer of the stream.
-#              memory_per_rate_kib, memory_per_item_kib, memory_per_connection_kib: what one reading/s,
-#              one queued item and one connection add; memory_hot_share: the share of it the part touches.
-#              descriptors_own: the descriptors one edge worker holds of its own (listening sockets, logs).
+#              and per reading, in processors of the reference host; rest_per_process: each process beyond
+#              the first; rest_per_ingest_process: each ingest process it serves; over: the share of the
+#              free processor it takes beyond them (Spark's batches, polling), which serves no reading, at
+#              most over_max processors (Spark batches more readings at once when it gets less);
+#              work_refused: per refused reading; per_process: the processors one of its processes can use;
+#              var: the variable carrying its process count; wait_s: per message, the wall time its member
+#              waits on a store; ack_s: per reading, the stream's acknowledgement stage; stall_base,
+#              stall_scale: its processor wait per second of its processor time, at no contention and per
+#              unit of the host's; path: edge or ingest for the ingest path's parts, none for a consumer of
+#              the stream. memory_per_rate_kib, memory_per_item_kib, memory_per_connection_kib: what one
+#              reading/s, one reading in flight or queued (the ingestion service: 13 MiB more at 100 in
+#              flight than at 25) and one connection add; memory_hot_share: the
+#              share of it the part touches. descriptors_own: the descriptors one edge worker holds of its
+#              own (listening sockets, logs).
 
 [reference]
 work_per_processor = 0.0
@@ -37,20 +51,30 @@ measured = 2026-12-01
 p95_ms = 500
 lag_growth_per_second = 12.5
 
+[contention]
+burst = 0.5
+measured = 2026-12-01
+
 [latency]
-base_ms = 40
-variability = 1.0
+mean_base_ms = 8.8
+mean_process_ms = 6.2
+mean_ack_ms = 16.1
+p95_base_ms = 0.0
+p95_process_ms = 25.4
+p95_ack_ms = 52.3
 tail = 2.9
 refusal_ms = 50
 measured = 2026-12-01
 
 [memory]
 headroom = 1.10
-swap_slowdown = 1.0
+swap_slowdown = 0.025
+measured = 2026-12-01
 
 [ingest]
 part = "ingestion-service"
 edge = "ingestion-edge"
+stream = "kafka"
 idle_connections = 0
 
 [checked]
@@ -63,8 +87,10 @@ measured = 2026-12-01
 services = ["ingestion-edge"]
 path = "edge"
 rest = 0.0
-work = 0.00024
-over = 0.03
+work = 0.00034
+over = 0.009
+stall_base = 0.76
+stall_scale = 2.6
 memory_per_connection_kib = 28
 descriptors_own = 0
 measured = 2026-12-01
@@ -74,45 +100,60 @@ services = ["ingestion-service"]
 path = "ingest"
 var = "INGESTION_WORKERS"
 per_process = 1.0
-rest = 0.092
-work = 0.000875
+rest = 0.015
+rest_per_process = 0.076
+work = 0.000873
 work_refused = 0.0
-over = 0.07
+over = 0.044
+stall_base = 0.22
+stall_scale = 1.73
+memory_per_item_kib = 180
 measured = 2026-12-01
 
 [parts.kafka]
 services = ["kafka", "zookeeper"]
-rest = 0.121
+rest = 0.083
+rest_per_ingest_process = 0.030
 work = 0.0
-over = 0.03
+over = 0.018
+ack_s = 0.000648
+stall_base = 0.52
+stall_scale = 2.07
 measured = 2026-12-01
 
 [parts.stream-engines]
 services = ["spark-streaming", "spark-aggregations"]
-rest = 0.493
-work = 0.000101
-over = 0.23
+rest = 0.25
+work = 0.00027
+over = 1.0
+over_max = 0.20
+stall_base = 0.53
+stall_scale = 4.16
 measured = 2026-12-01
 
 [parts.timescaledb]
 services = ["timescaledb"]
-rest = 0.034
-work = 0.00012
-over = 0.01
+rest = 0.040
+work = 0.000117
+over = 0.003
+stall_base = 0.16
+stall_scale = 1.78
 measured = 2026-12-01
 
 [parts.alert-service-detector]
 services = ["alert-service-detector"]
 per_process = 1.0
-rest = 0.319
-work = 0.000337
-wait_s = 0.00105
-over = 0.06
+rest = 0.125
+work = 0.000657
+wait_s = 0.0006
+over = 0.044
+stall_base = 0.14
+stall_scale = 1.69
 measured = 2026-12-01
 
 [parts.rest-of-platform]
 services = []
-rest = 0.252
-work = 0.000087
-over = 0.04
+rest = 0.225
+work = 0.000139
+over = 0.015
 measured = 2026-12-01
