@@ -9,8 +9,9 @@
 # Each part's memory at the reference rate is the resource budget's (deploy/host-memory.toml, ADR-0050);
 # what it adds with its rate, its queue and its connections is here.
 #
-# [reference]  work_per_processor: the calibration's work per processor per second on the reference host;
-#              its processors and swap (its memory is the budget's reference host_mib).
+# [reference]  work_per_processor: the calibration's work per processor per second on the reference host,
+#              the median of 12 with the platform running (75 000 to 112 000); its processors and swap (its
+#              memory is the budget's reference host_mib).
 # [criteria]   the pass criteria: the ingest p95 at the device (capacity.md); a consumer keeps up while
 #              its lag grows less than lag_growth_per_second.
 # [contention] burst: the share of the busy processor time that competes at once (the host as c servers,
@@ -42,7 +43,7 @@
 #              own (listening sockets, logs).
 
 [reference]
-work_per_processor = 0.0
+work_per_processor = 104000
 processors = 4
 swap_mib = 4095
 measured = 2026-12-01

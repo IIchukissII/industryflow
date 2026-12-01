@@ -108,12 +108,15 @@ def _timed(n: int) -> float:
     return time.perf_counter() - t
 
 
-def calibrate(processors: int, n: int = 40_000) -> float:
+def calibrate(processors: int, n: int = 40_000, rounds: int = 7) -> float:
     """The work one processor does per second while every processor works: a host's speed as the parts
-    see it, sharing the processors as they do."""
+    see it, sharing the processors as they do. The median of ``rounds``, since the platform's own work
+    beside it moves any one of them (a sixth either way on the reference host)."""
+    per_round = []
     with multiprocessing.get_context("spawn").Pool(processors) as pool:
-        times = pool.map(_timed, [n] * processors)
-    return n / max(times)
+        for _ in range(rounds):
+            per_round.append(n / max(pool.map(_timed, [n] * processors)))
+    return sorted(per_round)[rounds // 2]
 
 
 def speed(model: dict, measured_per_processor: float) -> float:
