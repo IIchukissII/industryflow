@@ -190,7 +190,7 @@ def objective(env: pathlib.Path) -> str:
 
 
 def fleet(model: dict, env: pathlib.Path) -> dict:
-    """The model with the deployment's fleet (ADR-0052 dec 3): FLEET_READING_INTERVAL_SECONDS, the time
+    """The model with the deployment's fleet (ADR-0052 dec 6): FLEET_READING_INTERVAL_SECONDS, the time
     between two readings of one device; unset, the reference fleet's."""
     raw = setting(env, "FLEET_READING_INTERVAL_SECONDS")
     if not raw:
@@ -309,20 +309,20 @@ def evaluate(need: dict, model: dict, host_mib: int, swap_mib: int, *, processor
 
 
 def admission(model: dict, point, processors: int) -> dict:
-    """The ingest path's bound and the edge's sizing at the chosen allotment (ADR-0052 dec 2, 3): each
+    """The ingest path's bound and the edge's sizing at the chosen allotment (ADR-0052 dec 2, 3, 7): each
     ingestion process's share of the readings in flight; the time the edge keeps a client's connection
-    open; per edge worker, one per processor, slots for every connection the edge may hold (the kernel
-    hands a worker as many as it takes), the kept-alive pool to the service its share, a descriptor for
-    each slot and those the worker holds of its own (listening sockets, logs, pipes)."""
+    open; per edge worker, one per processor, its slots for the connections from the clients and to the
+    service (the kernel spreads new connections over the workers, reuseport), a descriptor for each and
+    those the worker holds of its own (listening sockets, logs, pipes)."""
     ingest, edge = model["ingest"]["part"], model["ingest"]["edge"]
     a = point.allot
-    slots = a[edge].connections + a[edge].upstream
+    clients, upstream = math.ceil(a[edge].connections / processors), math.ceil(a[edge].upstream / processors)
     return {"INGESTION_IN_FLIGHT_PER_PROCESS": str(math.ceil(a[ingest].bound / a[ingest].processes)),
             "INGESTION_RETRY_AFTER_SECONDS": str(a[ingest].retry_after_s),
             "INGESTION_EDGE_KEEPALIVE": f"{round(a[edge].keepalive_s * 1000)}ms",
-            "INGESTION_EDGE_UPSTREAM_KEEPALIVE": str(math.ceil(a[edge].upstream / processors)),
-            "INGESTION_EDGE_WORKER_CONNECTIONS": str(slots),
-            "INGESTION_EDGE_OPEN_FILES": str(slots + int(model["parts"][edge]["descriptors_own"]))}
+            "INGESTION_EDGE_UPSTREAM_KEEPALIVE": str(upstream),
+            "INGESTION_EDGE_WORKER_CONNECTIONS": str(clients + upstream),
+            "INGESTION_EDGE_OPEN_FILES": str(clients + upstream + int(model["parts"][edge]["descriptors_own"]))}
 
 
 def budget(need: dict, host_mib: int, swap_mib: int, driver: str = "systemd", *, processors: int,
@@ -372,7 +372,7 @@ def budget(need: dict, host_mib: int, swap_mib: int, driver: str = "systemd", *,
     out["INGEST_CAPACITY_READINGS_PER_SECOND"] = str(point.rate)
     out.update({k: str(v) for k, v in counts.items()})
     out.update(admission(model, point, processors))
-    # The edge's processor weight (ADR-0051 dec 7, ADR-0052 dec 3): on a single host, where it shares the
+    # The edge's processor weight (ADR-0051 dec 7, ADR-0052 dec 8): on a single host, where it shares the
     # processors with the platform, the largest at which the admitted readings keep the capacity.
     out["INGESTION_EDGE_CPU_SHARES"] = str(round(point.allot[model["ingest"]["edge"]].weight * 1024))
     out["NOTEBOOK_SESSION_CAPACITY"] = str(pool // least["authoring"])

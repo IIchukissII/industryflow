@@ -251,3 +251,8 @@ def test_a_refusal_names_at_most_the_fleets_interval():
     """ADR-0052 dec 1: a retry never comes after the device's next reading."""
     assert pm.retry_intervals(model(ingest__reading_interval_s=0.5)) == (1,)
     assert pm.retry_intervals(model(ingest__reading_interval_s=30.0)) == (1, 2, 5, 10, 20, 30)
+
+
+def test_a_worker_holds_its_share_of_the_slots_and_the_spread():
+    assert pm.worker_share(400, 4) == 100 + 30
+    assert pm.worker_share(1, 4) == 2

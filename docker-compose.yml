@@ -804,7 +804,8 @@ services:
       # ingestion-edge forwards the verified cert as X-Client-*; nothing else is read.
       DEVICE_IDENTITY_HEADERS: x-client
       INGESTION_WORKERS: ${INGESTION_WORKERS:?run scripts/host-memory.py}
-      # Each process's share of the requests the ingest path holds at once; past it, 503 (ADR-0052 dec 2).
+      # Each process's share of the requests the ingest path holds at once; past it, 503 naming the derived
+      # retry interval (ADR-0052 dec 2, 7).
       INGESTION_IN_FLIGHT_PER_PROCESS: ${INGESTION_IN_FLIGHT_PER_PROCESS:?run scripts/host-memory.py}
       INGESTION_RETRY_AFTER_SECONDS: ${INGESTION_RETRY_AFTER_SECONDS:?run scripts/host-memory.py}
       # The shared count of tenant quotas (ADR-0002 dec 3, ADR-0049 dec 4): counters only.
@@ -857,7 +858,8 @@ services:
     environment:
       NGINX_ENVSUBST_OUTPUT_DIR: /etc/nginx
       NGINX_ENVSUBST_FILTER: ^INGESTION_EDGE_
-      # Sized from the ingest path's bound on the requests in flight (ADR-0052 dec 3).
+      # Sized from the requests in flight, the connections the fleet keeps open and the refusals of its
+      # retries (ADR-0052 dec 3, 7).
       INGESTION_EDGE_UPSTREAM_KEEPALIVE: ${INGESTION_EDGE_UPSTREAM_KEEPALIVE:?run scripts/host-memory.py}
       INGESTION_EDGE_WORKER_CONNECTIONS: ${INGESTION_EDGE_WORKER_CONNECTIONS:?run scripts/host-memory.py}
       INGESTION_EDGE_OPEN_FILES: ${INGESTION_EDGE_OPEN_FILES:?run scripts/host-memory.py}
@@ -873,7 +875,7 @@ services:
     mem_limit: ${INGESTION_EDGE_MEM_LIMIT:?run scripts/host-memory.py}
     memswap_limit: ${INGESTION_EDGE_MEMSWAP_LIMIT:?run scripts/host-memory.py}
     # Its processor weight, the largest at which the admitted readings keep the capacity while the edge
-    # refuses the rest (ADR-0051 dec 7, ADR-0052 dec 3). A weight, never a limit: a limit throttles the
+    # refuses the rest (ADR-0051 dec 7, ADR-0052 dec 8). A weight, never a limit: a limit throttles the
     # edge's bursts even at a third of it.
     cpu_shares: ${INGESTION_EDGE_CPU_SHARES:?run scripts/host-memory.py}
 

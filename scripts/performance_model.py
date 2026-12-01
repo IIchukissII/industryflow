@@ -242,14 +242,14 @@ RETRY_INTERVALS = (1, 2, 5, 10, 20, 30, 60, 120, 300, 600)
 def retry_intervals(model: dict) -> tuple[int, ...]:
     """The intervals a refusal may name, in whole seconds as Retry-After does: from 1 s up to the fleet's
     interval between a device's readings, so that a retry never comes after the device's next reading
-    (ADR-0052 dec 1). Which one is the evaluation's: a refused reading's delay against the edge's room for
+    (ADR-0052 dec 1, 7). Which one is the evaluation's: a refused reading's delay against the edge's room for
     the fleet's retries."""
     longest = max(1, int(float(model["ingest"]["reading_interval_s"])))
     return tuple(r for r in RETRY_INTERVALS if r <= longest)
 
 
 def keepalives(model: dict, retry: int) -> tuple[float, ...]:
-    """The times the edge may keep a client's idle connection open (ADR-0052 dec 3), each past the latency
+    """The times the edge may keep a client's idle connection open (ADR-0052 dec 3, 7), each past the latency
     the criteria allow: past the fleet's interval, every device keeps its connection; past the retry
     interval, a refused device's retry finds its connection; past the shortest retry interval only, the
     fewest connections held, every reading and retry beyond it paying a handshake. Which one is the
@@ -417,8 +417,8 @@ def step(model: dict, host: Host, allot: dict, rate: float, prev: State | None) 
             if prev is not None:
                 mem += float(p.get("memory_per_connection_kib", 0.0)) * prev.connections / 1024
             if a.connections is not None:
-                # Each worker's connection slots, allocated at its start, one per connection it may hold.
-                slots = (a.connections + (a.upstream or 0)) * host.processors
+                # The workers' connection slots, allocated at their start, one per connection they may hold.
+                slots = a.connections + (a.upstream or 0)
                 mem += float(p.get("memory_per_slot_kib", 0.0)) * slots / 1024
         limit = a.memory_mib if a.memory_mib is not None else mem
         ps.memory_mib = min(mem, limit)
@@ -619,18 +619,19 @@ def size(model: dict, host: Host, allot: dict, rate: int) -> dict:
     thru = at.parts[ingest].served
     backlog_ms = max(0.0, (crit_ms - float(lat["p95_base_ms"]) - at.stage_p95_ms) / float(lat["tail"]))
     sized[ingest].bound = max(1, int(thru * (at.stage_mean_ms + backlog_ms) / 1000))
-    # Past capacity the fleet's retries, refused cleanly (ADR-0051 dec 7, ADR-0052 dec 1, 3).
+    # Past capacity the fleet's retries, refused cleanly (ADR-0051 dec 7, ADR-0052 dec 1, 3, 7).
     sized[edge].refusals = retried(model, rate, sized[ingest].retry_after_s)
     overload = rate + sized[edge].refusals
     sized[edge].weight = edge_weight(model, host, sized, rate, overload)
     carried = run(model, host, sized, rate)
     past = run(model, host, sized, overload)
     headroom = float(model["memory"]["headroom"])
-    sized[edge].connections = int(math.ceil(max(s.connections for s in carried + past) * headroom))
+    workers = max(1, int(host.processors))
+    sized[edge].connections = worker_share(max(s.connections for s in carried + past) * headroom, workers) * workers
     # To the ingest path: every reading in flight and every refusal under way.
     refusal_s = float(lat["refusal_ms"]) / 1000
-    sized[edge].upstream = int(math.ceil(max(s.in_flight + s.refused * refusal_s for s in past + carried)
-                                         * headroom))
+    sized[edge].upstream = worker_share(max(s.in_flight + s.refused * refusal_s for s in past + carried)
+                                        * headroom, workers) * workers
     # The memory with the connections sized (the edge's slots are allocated from them).
     carried = run(model, host, sized, rate)
     past = run(model, host, sized, overload)
@@ -639,6 +640,14 @@ def size(model: dict, host: Host, allot: dict, rate: int) -> dict:
         sized[k].memory_mib = sized[k].memory_state_mib * headroom
         sized[k].swap_mib = float(model["parts"][k].get("cold_mib", 0.0))
     return sized
+
+
+def worker_share(total: float, workers: int) -> int:
+    """One edge worker's slots for ``total`` connections: the kernel hands each new connection to a worker by
+    its hash (reuseport), so a worker holds its share and three standard deviations of the spread more. The
+    edge holds the workers' slots, every one of them, and its memory is sized for them all."""
+    m = total / workers
+    return max(1, math.ceil(m + 3 * math.sqrt(m)))
 
 
 def edge_ceiling(model: dict, host: Host, allot: dict, cores: float | None = None) -> float:

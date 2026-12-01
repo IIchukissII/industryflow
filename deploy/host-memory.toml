@@ -14,8 +14,7 @@
 #   (an nginx reload's workers, a burst of TLS connections) are an amount, not a fraction. It also keeps every
 #   limit above 0, which Docker reads as none.
 # [reference]: the highest ingest rate the need was measured at, on which host; the need below it is taken as
-#   at it, and no capacity above it is derived (ADR-0050 Deferred).
-# [ingest]: the rate the ingest path and the stream engines carry per processor at their objective, measured.
+#   at it. The capacity is the performance model's (deploy/performance-model.toml, ADR-0051).
 # [floor]: the smallest host the platform is held to (ADR-0050 dec 6): 8 GB as the reference host reports it,
 #   and its swap. A guard fails when the platform, the reserve and one authoring session's guarantee no longer
 #   fit it.
@@ -54,11 +53,6 @@ heap_headroom = 2.5
 readings_per_second = 500
 host_mib = 7765
 measured = 2026-11-29
-
-[ingest]
-# 500 readings/s sustained for 56 minutes on 4 processors, p95 within the objective (capacity.md).
-readings_per_second_per_cpu = 125
-measured = 2026-10-18
 
 [floor]
 memory_mib = 7765

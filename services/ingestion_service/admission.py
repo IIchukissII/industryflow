@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""The ingest path's bound on the readings it holds at once (ADR-0052 dec 1, 2, 4, 5).
+"""The ingest path's bound on the readings it holds at once (ADR-0052 dec 1, 2, 4, 5, 7).
 
 The deployment derives the bound from its ingest capacity and the pass criteria's latency, and gives each
 process its share (``INGESTION_IN_FLIGHT_PER_PROCESS``, scripts/host-memory.py). A device reading beyond

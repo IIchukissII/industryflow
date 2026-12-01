@@ -344,9 +344,11 @@ def test_the_ingest_bound_and_the_edge_come_from_the_evaluated_allotment():
     a = point.allot
     ingest, edge = model["ingest"]["part"], model["ingest"]["edge"]
     assert out["INGESTION_IN_FLIGHT_PER_PROCESS"] == str(-(-a[ingest].bound // a[ingest].processes))
-    slots = a[edge].connections + a[edge].upstream
-    assert out["INGESTION_EDGE_UPSTREAM_KEEPALIVE"] == str(-(-a[edge].upstream // CPUS))
-    # A worker has a slot for every connection the edge may hold, and a descriptor for each beside its own.
+    # Each worker its share of the edge's slots, to the clients and to the service; the edge's memory holds
+    # every worker's slots.
+    assert a[edge].connections % CPUS == 0 and a[edge].upstream % CPUS == 0
+    slots = (a[edge].connections + a[edge].upstream) // CPUS
+    assert out["INGESTION_EDGE_UPSTREAM_KEEPALIVE"] == str(a[edge].upstream // CPUS)
     assert out["INGESTION_EDGE_WORKER_CONNECTIONS"] == str(slots)
     assert int(out["INGESTION_EDGE_OPEN_FILES"]) == slots + int(model["parts"][edge]["descriptors_own"])
     assert int(model["parts"][edge]["descriptors_own"]) > 0

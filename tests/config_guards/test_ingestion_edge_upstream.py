@@ -107,3 +107,9 @@ def test_the_spark_shares_are_the_models():
     compose = (ROOT / "docker-compose.yml").read_text()
     shares = set(re.findall(r"cpu_shares: \$\{SPARK_CPU_SHARES:-(\d+)\}", compose))
     assert shares == {str(model["parts"]["stream-engines"]["cpu_shares"])}
+
+
+def test_the_kernel_spreads_device_connections_over_the_workers():
+    """ADR-0052 dec 3: each worker's slots are its share of the edge's, so connections must reach the workers
+    evenly; with one accepting socket per worker the kernel spreads them by hash."""
+    assert re.search(r"^\s*listen\s+8443\s+ssl\s+reuseport;", CODE, re.M)
