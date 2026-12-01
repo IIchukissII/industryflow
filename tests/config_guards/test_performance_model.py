@@ -256,3 +256,12 @@ def test_a_refusal_names_at_most_the_fleets_interval():
 def test_a_worker_holds_its_share_of_the_slots_and_the_spread():
     assert pm.worker_share(400, 4) == 100 + 30
     assert pm.worker_share(1, 4) == 2
+
+
+def test_no_capacity_above_the_rate_the_need_was_measured_at():
+    """ADR-0050 Deferred: above the reference rate the platform's need is not measured; the evaluation
+    carries no more, and names the measurement as the bound."""
+    m = model()
+    h = pm.Host(16, 1.0, 1 << 20, 4096)
+    rate, why, _ = pm.sized_capacity(m, h, {"W": 2}, 1.5, 1)
+    assert rate == m["reference_rate"] and why == pm.MEASURED

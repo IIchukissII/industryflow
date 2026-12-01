@@ -121,6 +121,12 @@ handling = "`GET /api/platform/quotas/refusals` (superuser) names the tenants; r
 follows = "ADR-0049 dec 5"
 
 [[alert]]
+name = "IndustryFlowIngestPastCapacity"
+fires_when = "The ingest path has refused device readings at its bound of readings in flight for 10m: the tenants' caps together, or the deployment's evaluation, admit more than it carries"
+handling = "`ingestion_refused_past_capacity_total`; compare the tenants' readings caps with `INGEST_CAPACITY_READINGS_PER_SECOND` (`GET /api/platform/quotas`); run `scripts/host-memory.py` again if the host or the fleet changed (`FLEET_READING_INTERVAL_SECONDS`)"
+follows = "ADR-0052 dec 4"
+
+[[alert]]
 name = "IndustryFlowTenantQuotaCountUnavailable"
 fires_when = "`ingestion-service` admitted readings, or `notebook-sql-proxy` SQL sessions, without their tenant's cap because it could not reach the quota store"
 handling = "`docker compose ps quota-redis`; `docker compose logs quota-redis`; no reading is lost meanwhile, only the cap is waived; the SQL session total still holds per proxy replica"

@@ -414,15 +414,18 @@ def heaps(need: dict, memory: dict, reserve: int) -> dict:
     return out
 
 
-def chart_point(need: dict):
+def chart_point(need: dict, env: pathlib.Path | None = None):
     """The reference deployment's evaluated point (ADR-0051 dec 4, 7): a pod carries what the reference
-    host's processors carry, its memory the states its allotment holds there, its bound and edge sizing that
-    allotment's. A cluster's notebook sessions run on their own nodes, so a node's memory is not shared
-    with them: the evaluation leaves the single host's notebook pool out."""
+    host's processors carry for the operator's objective and fleet, its memory the states its allotment
+    holds there, its bound and edge sizing that allotment's. A cluster's notebook sessions run on their own
+    nodes, so a node's memory is not shared with them: the evaluation leaves the single host's notebook pool
+    out."""
     model = performance_model.load()
+    if env is not None:
+        model = fleet(model, env)
     r = model["reference"]
     point, _ = evaluate(need, model, CLUSTER_NODE_MIB, int(r["swap_mib"]), processors=int(r["processors"]),
-                        speed=1.0)
+                        speed=1.0, objective=objective(env) if env is not None else "rate")
     return model, point
 
 
@@ -430,7 +433,7 @@ def chart_point(need: dict):
 CLUSTER_NODE_MIB = 1 << 20
 
 
-def chart_resources(need: dict) -> dict:
+def chart_resources(need: dict, env: pathlib.Path | None = None) -> dict:
     """The chart's memory (ADR-0050 dec 7), from the same measurement: for each measured service the chart
     runs, its request, the resident part with its margin (a part the model holds alone, its memory state at
     the reference deployment's allotment, ADR-0051 dec 7), and its limit, the resident and cold parts, since a
@@ -439,7 +442,7 @@ def chart_resources(need: dict) -> dict:
     limit; and each notebook profile's guarantee."""
     headroom, chart = float(need["headroom"]), need["chart"]
     probe = int(need["probe"]["python_mib"])
-    model, point = chart_point(need)
+    model, point = chart_point(need, env)
     held_need = state_need(need, model, point.allot)
     services = {}
     for name in chart["services"]:
@@ -468,9 +471,9 @@ CHART_BEGIN = "# >>> measured resources (scripts/host-memory.py --helm; do not e
 CHART_END = "# <<< measured resources <<<"
 
 
-def chart_block(need: dict) -> str:
+def chart_block(need: dict, env: pathlib.Path | None = None) -> str:
     """The chart values' block, YAML in a fixed order, between its two marker lines."""
-    r = chart_resources(need)
+    r = chart_resources(need, env)
     lines = [CHART_BEGIN, "measuredResources:", "  services:"]
     for name, v in r["services"].items():
         lines.append(f"    {name}: {{ requests: {{ memory: {v['requests']['memory']} }}, "
@@ -486,10 +489,10 @@ def chart_block(need: dict) -> str:
     return "\n".join(lines + [CHART_END])
 
 
-def write_chart(values: pathlib.Path, need: dict) -> None:
+def write_chart(values: pathlib.Path, need: dict, env: pathlib.Path | None = None) -> None:
     """Replace the chart values' block in place, or append it; the rest of the file is kept."""
     text = values.read_text()
-    block = chart_block(need)
+    block = chart_block(need, env)
     if CHART_BEGIN in text:
         text = re.sub(rf"{re.escape(CHART_BEGIN)}.*?{re.escape(CHART_END)}", lambda _: block, text, flags=re.S)
     else:
@@ -523,7 +526,8 @@ def main() -> int:
     a = p.parse_args()
     need = tomllib.loads(NEED.read_text())
     if a.helm:
-        write_chart(CHART_VALUES, need)
+        # The objective and the fleet the chart's operator gives, as a host's are read (ADR-0051 dec 4).
+        write_chart(CHART_VALUES, need, pathlib.Path(a.env))
         print(f"host-memory: measuredResources for {len(need['chart']['services'])} services in {CHART_VALUES}")
         return 0
     env = pathlib.Path(a.env)

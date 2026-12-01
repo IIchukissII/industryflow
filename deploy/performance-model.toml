@@ -30,8 +30,9 @@
 #              two readings of one device (one connection), a deployment's input (FLEET_READING_INTERVAL_SECONDS);
 #              here the reference fleet's, 300 connections at 450 readings/s.
 # [checked]    the resources and rates the model was checked over (dec 6); new_connections_max, the new
-#              connections per second the edge was checked at (sweep 8: 300 carried on 1 and 4 processors,
-#              450 failed on 4).
+#              connections per second the edge was checked at on a host it was not fitted on (its stage
+#              was fitted on sweep 8 and is not checked yet: a fleet that opens connections is an
+#              extrapolation).
 # [parts.<p>]  services: the budget's services the part is. rest, work: essential processor time at rest
 #              and per reading, in processors of the reference host; rest_per_process: each process beyond
 #              the first; rest_per_ingest_process: each ingest process it serves; over: the share of the
@@ -94,7 +95,7 @@ reading_interval_s = 0.67
 processors_min = 2
 processors_max = 4
 rate_max = 1050
-new_connections_max = 450
+new_connections_max = 0
 measured = 2026-12-01
 
 [parts.ingestion-edge]

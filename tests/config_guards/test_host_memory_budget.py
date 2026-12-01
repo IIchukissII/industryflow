@@ -299,13 +299,15 @@ def test_the_pools_cgroup_follows_dockers_driver():
 
 
 def test_the_ingest_capacity_is_the_models_rate_at_the_chosen_point():
-    """ADR-0050 dec 4, ADR-0051 dec 3: the capacity is the rate the model finds for the objective; more or
-    faster processors carry more, and a notebook-heavy objective carries no more than the rate one."""
+    """ADR-0050 dec 4, ADR-0051 dec 3: the capacity is the rate the model finds for the objective, never
+    above the rate the need was measured at (ADR-0050 Deferred); more or faster processors carry more up to
+    it, and a notebook-heavy objective carries no more than the rate one."""
     model = host_memory.performance_model.load()
     rate = lambda **kw: int(host_memory.budget(NEED, LARGE_HOST_MIB, LARGE_SWAP_MIB, **kw)  # noqa: E731
                             ["INGEST_CAPACITY_READINGS_PER_SECOND"])
-    assert rate(processors=2) <= rate(processors=CPUS) <= rate(processors=CPUS * 2)
-    assert rate(processors=CPUS) < rate(processors=CPUS, speed=2.0)
+    measured = int(NEED["reference"]["readings_per_second"])
+    assert rate(processors=2) < rate(processors=CPUS) <= rate(processors=CPUS * 2) == measured
+    assert rate(processors=2) < rate(processors=2, speed=2.0)
     assert rate(processors=CPUS, objective="sessions:20") <= rate(processors=CPUS)
     point, front = host_memory.evaluate(NEED, model, LARGE_HOST_MIB, LARGE_SWAP_MIB, processors=CPUS, speed=1.0)
     host = host_memory.performance_model.Host(CPUS, 1.0, LARGE_HOST_MIB, LARGE_SWAP_MIB)

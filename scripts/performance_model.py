@@ -685,16 +685,26 @@ def sized_capacity(model: dict, host: Host, procs: dict, keepalive: float, retry
                    rate: int | None = None) -> tuple[int, str, dict | None]:
     """The rate these process counts carry with the edge keeping connections ``keepalive`` seconds, once
     their allotments are sized from their states, the part that bounds it, and the allotments; with
-    ``rate``, the allotments sized to admit that rate instead of the most they carry."""
+    ``rate``, the allotments sized to admit that rate instead of the most they carry. Never above the
+    rate the platform's need was measured at: above it the need is not known (ADR-0050 Deferred)."""
     base = allotment(model, procs, host)
     base[model["ingest"]["edge"]].keepalive_s = keepalive
     base[model["ingest"]["part"]].retry_after_s = retry
-    top, _ = capacity(model, host, base)
+    top, why = capacity(model, host, base)
     if top <= 0:
         return 0, "", None
-    sized = size(model, host, base, min(top, rate) if rate else top)
-    carried, why = capacity(model, host, sized)
-    return (min(carried, rate) if rate else carried), why, sized
+    measured = int(model["reference_rate"])
+    if top > measured:
+        top, why = measured, MEASURED
+    target = min(top, rate) if rate else top
+    sized = size(model, host, base, target)
+    carried, bound = capacity(model, host, sized)
+    if carried >= target:
+        return target, (why if target == top else bound), sized
+    return carried, bound, sized
+
+
+MEASURED = "the platform's measured need (its reference rate, ADR-0050 Deferred)"
 
 
 def candidates(model: dict, processors: int) -> list[dict]:
