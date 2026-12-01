@@ -804,6 +804,8 @@ services:
       # ingestion-edge forwards the verified cert as X-Client-*; nothing else is read.
       DEVICE_IDENTITY_HEADERS: x-client
       INGESTION_WORKERS: ${INGESTION_WORKERS:?run scripts/host-memory.py}
+      # Each process's share of the requests the ingest path holds at once; past it, 503 (ADR-0052 dec 2).
+      INGESTION_IN_FLIGHT_PER_PROCESS: ${INGESTION_IN_FLIGHT_PER_PROCESS:?run scripts/host-memory.py}
       # The shared count of tenant quotas (ADR-0002 dec 3, ADR-0049 dec 4): counters only.
       QUOTA_REDIS_URL: redis://quota-redis:6379/0
       # The tenant's readings cap: a whole number, off, or a share of the ingest capacity; unset takes the
@@ -842,17 +844,22 @@ services:
     ports:
       - "${INGESTION_MTLS_PORT:-8443}:8443"
     volumes:
-      - ./services/ingestion_edge/nginx.conf:/etc/nginx/templates/default.conf.template:ro
+      # Templates the image's entrypoint renders into /etc/nginx with the INGESTION_EDGE_ variables only,
+      # never nginx's own: the main configuration and the device server.
+      - ./services/ingestion_edge/nginx-main.conf:/etc/nginx/templates/nginx.conf.template:ro
+      - ./services/ingestion_edge/nginx.conf:/etc/nginx/templates/conf.d/default.conf.template:ro
       # Server cert (handshake) — reuses the internal-CA TLS cert; device CA (verify + CRL).
       - "${TLS_CERT_DIR:-frontend-certs}:/etc/nginx/server:ro"
       - "${DEVICE_CA_DIR:-./deploy/device-ca}:/etc/nginx/device-ca:ro"
       # Reloads nginx when the CRL changes (re-sign or revoke), so a new list takes effect.
       - ./services/ingestion_edge/40-crl-reload.sh:/docker-entrypoint.d/40-crl-reload.sh:ro
     environment:
-      # The image's entrypoint renders the template with these variables only, never nginx's own.
+      NGINX_ENVSUBST_OUTPUT_DIR: /etc/nginx
       NGINX_ENVSUBST_FILTER: ^INGESTION_EDGE_
-      # The requests in flight at the ingest capacity within the pass criteria (ADR-0051 dec 3).
+      # Sized from the ingest path's bound on the requests in flight (ADR-0052 dec 3).
       INGESTION_EDGE_UPSTREAM_KEEPALIVE: ${INGESTION_EDGE_UPSTREAM_KEEPALIVE:?run scripts/host-memory.py}
+      INGESTION_EDGE_WORKER_CONNECTIONS: ${INGESTION_EDGE_WORKER_CONNECTIONS:?run scripts/host-memory.py}
+      INGESTION_EDGE_OPEN_FILES: ${INGESTION_EDGE_OPEN_FILES:?run scripts/host-memory.py}
     depends_on:
       ingestion-service:
         condition: service_healthy

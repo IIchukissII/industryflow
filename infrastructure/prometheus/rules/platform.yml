@@ -167,6 +167,18 @@ groups:
           summary: "Tenants are being refused at a quota cap"
           description: "Demands have been refused at the {{ $labels.cap }} cap for 15m. Read which tenants at GET /api/platform/quotas/refusals, then raise a tenant's override or the default (ADR-0049)."
           services: "ingestion-service, notebook-hub, api-gateway"
+      - alert: IndustryFlowIngestPastCapacity
+        # Device readings refused because the ingest path held its bound of readings in flight (ADR-0052
+        # dec 4): the deployment admits more than it carries, a question of its sizing or its evaluation,
+        # counted apart from the tenants' caps. Every process counts its own; a burst does not fire, 10m does.
+        expr: sum(increase(ingestion_refused_past_capacity_total{platform="industryflow"}[5m])) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Device readings are refused past the ingest capacity"
+          description: "The ingest path has refused readings at its bound for 10m: the tenants' caps together, or the deployment's evaluation, admit more than it carries. Compare the readings caps with INGEST_CAPACITY_READINGS_PER_SECOND, or give the deployment more resources (ADR-0052)."
+          services: "ingestion-service"
       - alert: IndustryFlowTenantQuotaCountUnavailable
         # The shared count could not be read, so demands were admitted without their cap (ADR-0049 dec 8):
         # readings, counted by ingestion; SQL sessions, counted by the SQL proxy in the capability store

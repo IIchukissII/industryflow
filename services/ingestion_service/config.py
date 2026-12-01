@@ -42,6 +42,13 @@ class Settings:
     QUOTA_REDIS_URL: str = os.getenv("QUOTA_REDIS_URL", "")
 
     def __init__(self):
+        # The process's share of the readings the ingest path holds at once (ADR-0052 dec 2), which the
+        # deployment derives from its capacity (scripts/host-memory.py); required, as no share is chosen.
+        share = os.getenv("INGESTION_IN_FLIGHT_PER_PROCESS", "")
+        if not share.isdigit() or int(share) < 1:
+            raise RuntimeError("INGESTION_IN_FLIGHT_PER_PROCESS must be a whole number of at least 1 "
+                               f"(got {share!r}): the deployment derives it, scripts/host-memory.py")
+        self.INGESTION_IN_FLIGHT_PER_PROCESS = int(share)
         # The platform default of the readings cap (ADR-0049 dec 2, 6); a mistyped value stops the
         # service here rather than leaving tenants uncapped.
         self.READINGS_PER_SECOND_DEFAULT = quotas.defaults()[quotas.READINGS_PER_SECOND]

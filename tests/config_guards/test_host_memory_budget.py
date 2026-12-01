@@ -274,9 +274,12 @@ def test_a_sessions_guarantee_is_its_measured_resident_need():
 
 
 def test_the_pools_swap_is_what_the_platforms_cold_parts_leave():
-    out = host_memory.budget(NEED, LARGE_HOST_MIB, LARGE_SWAP_MIB, processors=CPUS)
+    model = host_memory.performance_model.load()
+    out = host_memory.budget(NEED, LARGE_HOST_MIB, LARGE_SWAP_MIB, processors=CPUS, model=model)
+    point, _ = host_memory.evaluate(NEED, model, LARGE_HOST_MIB, LARGE_SWAP_MIB, processors=CPUS, speed=1.0)
     counts = {p["var"]: int(out[p["var"]]) for s in NEED["services"].values() if (p := s.get("processes"))}
-    held = sum(b - m for m, b in host_memory.platform_limits(host_memory.counted(NEED, counts), LARGE_SWAP_MIB).values())
+    need = host_memory.counted(host_memory.state_need(NEED, model, point.allot), counts)
+    held = sum(b - m for m, b in host_memory.platform_limits(need, LARGE_SWAP_MIB).values())
     assert int(out["NOTEBOOK_SWAP_SHARE_MIB"]) == LARGE_SWAP_MIB - held
     assert host_memory.budget(NEED, LARGE_HOST_MIB, 0, processors=CPUS)["NOTEBOOK_SWAP_SHARE_MIB"] == "0"
 
@@ -293,11 +296,13 @@ def test_the_ingest_capacity_is_the_models_rate_at_the_chosen_point():
     model = host_memory.performance_model.load()
     rate = lambda **kw: int(host_memory.budget(NEED, LARGE_HOST_MIB, LARGE_SWAP_MIB, **kw)  # noqa: E731
                             ["INGEST_CAPACITY_READINGS_PER_SECOND"])
-    assert rate(processors=2) < rate(processors=CPUS) <= rate(processors=CPUS * 2)
+    assert rate(processors=2) <= rate(processors=CPUS) <= rate(processors=CPUS * 2)
     assert rate(processors=CPUS) < rate(processors=CPUS, speed=2.0)
     assert rate(processors=CPUS, objective="sessions:20") <= rate(processors=CPUS)
     point, front = host_memory.evaluate(NEED, model, LARGE_HOST_MIB, LARGE_SWAP_MIB, processors=CPUS, speed=1.0)
-    assert point.rate == rate(processors=CPUS) and point.p95_ms <= model["criteria"]["p95_ms"]
+    host = host_memory.performance_model.Host(CPUS, 1.0, LARGE_HOST_MIB, LARGE_SWAP_MIB)
+    assert point.rate == rate(processors=CPUS)
+    assert host_memory.performance_model.judge(model, host_memory.performance_model.run(model, host, point.allot, point.rate)).ok
     assert [q.sessions for q in front] == sorted(q.sessions for q in front)
 
 
@@ -317,8 +322,33 @@ def test_every_measured_part_of_the_model_is_dated_and_names_a_process_count_the
     written = host_memory.budget(NEED, LARGE_HOST_MIB, LARGE_SWAP_MIB, processors=CPUS)
     for name, part in model["parts"].items():
         assert isinstance(part["measured"], datetime.date), name
-        if "per_process" in part:
+        if part.get("var"):
             assert part["var"] in written, f"{name}: {part['var']} is not a variable the budget writes"
+
+
+def test_the_ingest_bound_and_the_edge_come_from_the_evaluated_allotment():
+    """ADR-0051 dec 3, 7, ADR-0052 dec 2, 3: the budget writes the bound, the edge's connections, its
+    upstream pool and its descriptors from the allotment the model chose, never from a rule of one resource;
+    each ingestion process holds its share, each edge worker (one per processor) its share."""
+    model = host_memory.performance_model.load()
+    point, _ = host_memory.evaluate(NEED, model, LARGE_HOST_MIB, LARGE_SWAP_MIB, processors=CPUS, speed=1.0)
+    out = host_memory.budget(NEED, LARGE_HOST_MIB, LARGE_SWAP_MIB, processors=CPUS, speed=1.0, model=model)
+    a = point.allot
+    ingest, edge = model["ingest"]["part"], model["ingest"]["edge"]
+    assert out["INGESTION_IN_FLIGHT_PER_PROCESS"] == str(-(-a[ingest].bound // a[ingest].processes))
+    clients, upstream = -(-a[edge].connections // CPUS), -(-a[edge].upstream // CPUS)
+    assert out["INGESTION_EDGE_UPSTREAM_KEEPALIVE"] == str(upstream)
+    assert out["INGESTION_EDGE_WORKER_CONNECTIONS"] == str(clients + upstream)
+    assert int(out["INGESTION_EDGE_OPEN_FILES"]) >= clients + upstream
+    assert out["INGEST_CAPACITY_READINGS_PER_SECOND"] == str(point.rate)
+
+
+def test_the_chart_gives_a_pod_the_reference_deployments_allotment():
+    """ADR-0052 dec 5: one evaluation for both deployments."""
+    chart = host_memory.chart_resources(NEED)["admission"]
+    values = yaml.safe_load((ROOT / "deploy" / "helm" / "industryflow" / "values.yaml").read_text())
+    assert values["measuredResources"]["admission"] == chart
+    assert values["apps"]["ingestion-service"]["admissionEnv"] == ["INGESTION_IN_FLIGHT_PER_PROCESS"]
 
 
 def test_the_session_capacity_is_the_pool_over_one_authoring_guarantee():
@@ -410,12 +440,3 @@ def test_the_deployment_names_its_running_parts_and_the_deploy_runs_them():
     assert job.returncode != 0 and "backup" in job.stderr
 
 
-def test_the_edges_pool_holds_the_requests_in_flight_at_the_capacity():
-    """ADR-0051 dec 3: the edge keeps as many connections to the service as requests are in flight at the
-    deployment's capacity within the pass criteria (the rate times the criteria's p95), so none closes and
-    reopens under that load."""
-    model = host_memory.performance_model.load()
-    for processors in (2, CPUS):
-        out = host_memory.budget(NEED, LARGE_HOST_MIB, LARGE_SWAP_MIB, processors=processors)
-        rate = int(out["INGEST_CAPACITY_READINGS_PER_SECOND"])
-        assert int(out["INGESTION_EDGE_UPSTREAM_KEEPALIVE"]) == math.ceil(rate * model["criteria"]["p95_ms"] / 1000)

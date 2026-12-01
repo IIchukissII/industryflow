@@ -5,7 +5,8 @@
 # Each part's memory at the reference rate is the resource budget's (deploy/host-memory.toml, ADR-0050);
 # what it adds with its rate, its queue and its connections is here.
 #
-# [reference]  work_per_processor: the calibration's work per processor per second on the reference host.
+# [reference]  work_per_processor: the calibration's work per processor per second on the reference host;
+#              its processors and swap (its memory is the budget's reference host_mib).
 # [criteria]   the pass criteria: the ingest p95 at the device (capacity.md); a consumer keeps up while
 #              its lag grows less than lag_growth_per_second.
 # [latency]    the ingest path's latency: base_ms at no load; variability, the M/G/1 factor of its wait;
@@ -28,6 +29,8 @@
 
 [reference]
 work_per_processor = 0.0
+processors = 4
+swap_mib = 4095
 measured = 2026-12-01
 
 [criteria]

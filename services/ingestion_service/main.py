@@ -26,6 +26,7 @@ from dependencies import get_ingestion_identity
 from kafka_producer import AsyncKafkaProducerSingleton, send_sensor_data
 import tenant_status
 import quota
+from admission import Admission
 import redis.asyncio as aioredis
 
 # Configure logging
@@ -67,6 +68,11 @@ async def _invalid_body(request: Request, exc: RequestValidationError) -> JSONRe
 
 
 # No CORS middleware: only devices call this service, over mTLS, never a browser (ADR-0002).
+
+# The process's share of the readings the ingest path holds at once (ADR-0052 dec 2): past it a device
+# reading is refused with 503 before its body is read. The request metrics, added after it, wrap it, so a
+# refusal is in them too.
+app.add_middleware(Admission, share=settings.INGESTION_IN_FLIGHT_PER_PROCESS)
 
 # Prometheus metrics at /metrics (request rate/latency/in-flight — item 7). Scraped in-cluster
 # on the service port; the mTLS edge denies /metrics so it is never exposed to devices.

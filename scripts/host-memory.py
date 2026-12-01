@@ -368,6 +368,15 @@ def heaps(need: dict, memory: dict, reserve: int) -> dict:
     return out
 
 
+def chart_admission(need: dict) -> dict:
+    """The reference deployment's ingest bound and edge sizing, the edge's as one worker's totals."""
+    model = performance_model.load()
+    r = model["reference"]
+    point, _ = evaluate(need, model, int(need["reference"]["host_mib"]), int(r["swap_mib"]),
+                        processors=int(r["processors"]), speed=1.0)
+    return admission(model, point, processors=1)
+
+
 def chart_resources(need: dict) -> dict:
     """The chart's memory (ADR-0050 dec 7), from the same measurement: for each measured service the chart
     runs, its request, the resident part with its margin, and its limit, the resident and cold parts, since a
@@ -391,6 +400,10 @@ def chart_resources(need: dict) -> dict:
         # A pod's processes at the reference rate: a cluster's ingest capacity is not derived (ADR-0050
         # Deferred), and it carries more with more pods.
         "processes": processes(need, int(need["reference"]["readings_per_second"])),
+        # A pod's share of the readings in flight, and what one pod adds to the ingress controller's
+        # connections, descriptors and kept-alive upstream connections: the reference deployment's
+        # evaluated allotment, as a pod carries the reference rate (ADR-0052 dec 5).
+        "admission": chart_admission(need),
     }
 
 
@@ -412,6 +425,8 @@ def chart_block(need: dict) -> str:
     lines += [f"    {p}: {v}" for p, v in r["notebookGuarantees"].items()]
     lines.append("  processes:")
     lines += [f'    {var}: "{n}"' for var, n in r["processes"].items()]
+    lines.append("  admission:")
+    lines += [f'    {var}: "{n}"' for var, n in r["admission"].items()]
     return "\n".join(lines + [CHART_END])
 
 
