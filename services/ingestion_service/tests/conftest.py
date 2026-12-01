@@ -26,6 +26,7 @@ os.environ.setdefault("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092")
 os.environ.setdefault("KAFKA_TOPIC_SENSOR_DATA", "sensor-data-raw")
 os.environ.setdefault("DEVICE_IDENTITY_HEADERS", "x-client")
 os.environ.setdefault("INGESTION_IN_FLIGHT_PER_PROCESS", "250")
+os.environ.setdefault("INGESTION_RETRY_AFTER_SECONDS", "1")
 os.environ.setdefault("QUOTA_REDIS_URL", "redis://localhost:6379/0")
 
 from cryptography import x509  # noqa: E402

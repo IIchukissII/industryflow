@@ -806,6 +806,7 @@ services:
       INGESTION_WORKERS: ${INGESTION_WORKERS:?run scripts/host-memory.py}
       # Each process's share of the requests the ingest path holds at once; past it, 503 (ADR-0052 dec 2).
       INGESTION_IN_FLIGHT_PER_PROCESS: ${INGESTION_IN_FLIGHT_PER_PROCESS:?run scripts/host-memory.py}
+      INGESTION_RETRY_AFTER_SECONDS: ${INGESTION_RETRY_AFTER_SECONDS:?run scripts/host-memory.py}
       # The shared count of tenant quotas (ADR-0002 dec 3, ADR-0049 dec 4): counters only.
       QUOTA_REDIS_URL: redis://quota-redis:6379/0
       # The tenant's readings cap: a whole number, off, or a share of the ingest capacity; unset takes the

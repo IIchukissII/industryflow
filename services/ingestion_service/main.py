@@ -72,7 +72,8 @@ async def _invalid_body(request: Request, exc: RequestValidationError) -> JSONRe
 # The process's share of the readings the ingest path holds at once (ADR-0052 dec 2): past it a device
 # reading is refused with 503 before its body is read. The request metrics, added after it, wrap it, so a
 # refusal is in them too.
-app.add_middleware(Admission, share=settings.INGESTION_IN_FLIGHT_PER_PROCESS)
+app.add_middleware(Admission, share=settings.INGESTION_IN_FLIGHT_PER_PROCESS,
+                   retry_after=settings.INGESTION_RETRY_AFTER_SECONDS)
 
 # Prometheus metrics at /metrics (request rate/latency/in-flight — item 7). Scraped in-cluster
 # on the service port; the mTLS edge denies /metrics so it is never exposed to devices.

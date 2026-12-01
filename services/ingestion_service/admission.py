@@ -8,7 +8,8 @@ The deployment derives the bound from its ingest capacity and the pass criteria'
 process its share (``INGESTION_IN_FLIGHT_PER_PROCESS``, scripts/host-memory.py). A device reading beyond
 the share is refused at once, before its body is read, with 503 and a Retry-After, never queued: the
 device keeps the reading and sends it again after the interval, and the readings admitted keep their
-latency. A refusal past capacity is counted apart from a tenant's cap refusals, and a sustained one alerts
+latency. The interval is the deployment's too (``INGESTION_RETRY_AFTER_SECONDS``): the shortest at which
+its edge holds the retries of a fleet sized to its capacity. A refusal past capacity is counted apart from a tenant's cap refusals, and a sustained one alerts
 the operator (infrastructure/prometheus/rules/platform.yml).
 
 Only the device write is bounded: the health and statistics paths and the metrics scrape answer whatever
@@ -21,10 +22,6 @@ from prometheus_client import Counter
 # The device write the bound holds; every other path answers whatever the load.
 BOUNDED = ("POST", "/ingest")
 
-# The shortest interval HTTP's Retry-After expresses: the bound frees as fast as the admitted readings
-# are served, within the pass criteria's latency.
-RETRY_AFTER_SECONDS = 1
-
 REFUSED = Counter(
     "ingestion_refused_past_capacity_total",
     "Device readings refused because the ingest path held its bound of readings in flight (ADR-0052 dec 4)",
@@ -36,11 +33,14 @@ _BODY = json.dumps({"detail": "The ingest path is past its capacity; send the re
 class Admission:
     """ASGI middleware holding the process's share of the bound on the device writes in flight."""
 
-    def __init__(self, app, share: int):
+    def __init__(self, app, share: int, retry_after: int):
         if share < 1:
             raise ValueError(f"a process's share of the readings in flight must be at least 1, not {share}")
+        if retry_after < 1:
+            raise ValueError(f"a refusal's retry interval must be at least 1 s, not {retry_after}")
         self.app = app
         self.share = share
+        self.retry_after = str(retry_after).encode()
         self.in_flight = 0
 
     async def __call__(self, scope, receive, send):
@@ -51,7 +51,7 @@ class Admission:
             await send({"type": "http.response.start", "status": 503,
                         "headers": [(b"content-type", b"application/json"),
                                     (b"content-length", str(len(_BODY)).encode()),
-                                    (b"retry-after", str(RETRY_AFTER_SECONDS).encode())]})
+                                    (b"retry-after", self.retry_after)]})
             await send({"type": "http.response.body", "body": _BODY})
             return
         self.in_flight += 1

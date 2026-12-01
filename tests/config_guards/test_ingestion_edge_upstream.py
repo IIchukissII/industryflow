@@ -92,13 +92,13 @@ def test_the_edge_keeps_a_connection_for_the_derived_time():
     assert re.search(r"^\s*keepalive_timeout\s+\$\{INGESTION_EDGE_KEEPALIVE\};", MAIN, re.M)
 
 
-def test_the_retry_interval_is_the_models():
-    """The keepalive is derived from the interval a refusal names; both read one value."""
-    import tomllib
-    model = tomllib.loads((ROOT / "deploy" / "performance-model.toml").read_text())
+def test_the_retry_interval_is_the_deployments():
+    """ADR-0052 dec 1: the interval a refusal names is derived with the bound, never a constant."""
+    ingestion = yaml.safe_load((ROOT / "docker-compose.yml").read_text())["services"]["ingestion-service"]
+    env = ingestion["environment"]
+    assert env["INGESTION_RETRY_AFTER_SECONDS"] == "${INGESTION_RETRY_AFTER_SECONDS:?run scripts/host-memory.py}"
     admission = (ROOT / "services" / "ingestion_service" / "admission.py").read_text()
-    m = re.search(r"^RETRY_AFTER_SECONDS\s*=\s*(\d+)", admission, re.M)
-    assert m and int(m.group(1)) == model["ingest"]["retry_after_s"]
+    assert not re.search(r"^RETRY_AFTER_SECONDS\s*=", admission, re.M)
 
 
 def test_the_spark_shares_are_the_models():

@@ -318,6 +318,7 @@ def admission(model: dict, point, processors: int) -> dict:
     a = point.allot
     slots = a[edge].connections + a[edge].upstream
     return {"INGESTION_IN_FLIGHT_PER_PROCESS": str(math.ceil(a[ingest].bound / a[ingest].processes)),
+            "INGESTION_RETRY_AFTER_SECONDS": str(a[ingest].retry_after_s),
             "INGESTION_EDGE_KEEPALIVE": f"{round(a[edge].keepalive_s * 1000)}ms",
             "INGESTION_EDGE_UPSTREAM_KEEPALIVE": str(math.ceil(a[edge].upstream / processors)),
             "INGESTION_EDGE_WORKER_CONNECTIONS": str(slots),
@@ -553,11 +554,19 @@ def main() -> int:
         point, front = evaluate(need, model, host, swap, processors=processors, speed=spd, objective=goal,
                                 profiles=profiles)
         print(f"host-memory: fleet: a reading every {model['ingest']['reading_interval_s']} s per device; the "
-              f"edge keeps a connection {point.states['keepalive']} s and refuses up to "
+              f"edge keeps a connection {point.states['keepalive']} s; a refusal names "
+              f"{point.states['retry_after']} s and the edge refuses up to "
               f"{round(point.allot[model['ingest']['edge']].refusals)} readings/s past capacity cleanly",
               file=sys.stderr)
         machine = performance_model.Host(processors, spd, host, swap)
-        more = performance_model.gradient(model, machine, point)
+        least = guarantees(need)["authoring"]
+        users = processes(need, int(need["reference"]["readings_per_second"]))
+
+        def sessions_on(procs: dict, allot: dict, h: performance_model.Host) -> int:
+            pool = pool_mib(state_need(need, model, allot), h.memory_mib, swap, {**users, **procs}, profiles)
+            return pool // least if pool >= least else 0
+
+        more = performance_model.gradient(model, machine, point, sessions_on)
         extra = performance_model.extrapolated(model, machine, point.rate, point.allot)
         print(f"host-memory: objective {goal}; processors at {spd:.2f} of the reference; above "
               f"{point.rate} readings/s bounded by {point.bound_by}; one more adds {more} readings/s"

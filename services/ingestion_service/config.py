@@ -49,6 +49,11 @@ class Settings:
             raise RuntimeError("INGESTION_IN_FLIGHT_PER_PROCESS must be a whole number of at least 1 "
                                f"(got {share!r}): the deployment derives it, scripts/host-memory.py")
         self.INGESTION_IN_FLIGHT_PER_PROCESS = int(share)
+        retry = os.getenv("INGESTION_RETRY_AFTER_SECONDS", "")
+        if not retry.isdigit() or int(retry) < 1:
+            raise RuntimeError("INGESTION_RETRY_AFTER_SECONDS must be a whole number of seconds, at least 1 "
+                               f"(got {retry!r}): the deployment derives it, scripts/host-memory.py")
+        self.INGESTION_RETRY_AFTER_SECONDS = int(retry)
         # The platform default of the readings cap (ADR-0049 dec 2, 6); a mistyped value stops the
         # service here rather than leaving tenants uncapped.
         self.READINGS_PER_SECOND_DEFAULT = quotas.defaults()[quotas.READINGS_PER_SECOND]

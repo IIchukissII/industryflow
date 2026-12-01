@@ -351,7 +351,9 @@ def test_the_ingest_bound_and_the_edge_come_from_the_evaluated_allotment():
     assert int(out["INGESTION_EDGE_OPEN_FILES"]) == slots + int(model["parts"][edge]["descriptors_own"])
     assert int(model["parts"][edge]["descriptors_own"]) > 0
     assert out["INGESTION_EDGE_KEEPALIVE"] == f"{round(a[edge].keepalive_s * 1000)}ms"
-    assert a[edge].keepalive_s in host_memory.performance_model.keepalives(model)
+    assert a[edge].keepalive_s in host_memory.performance_model.keepalives(model, a[ingest].retry_after_s)
+    assert out["INGESTION_RETRY_AFTER_SECONDS"] == str(a[ingest].retry_after_s)
+    assert a[ingest].retry_after_s in host_memory.performance_model.retry_intervals(model)
     assert out["INGEST_CAPACITY_READINGS_PER_SECOND"] == str(point.rate)
     # The edge's processor is a weight, never a limit.
     assert out["INGESTION_EDGE_CPU_SHARES"] == str(round(a[edge].weight * 1024))
@@ -363,7 +365,8 @@ def test_the_chart_gives_a_pod_the_reference_deployments_allotment():
     chart = host_memory.chart_resources(NEED)["admission"]
     values = yaml.safe_load((ROOT / "deploy" / "helm" / "industryflow" / "values.yaml").read_text())
     assert values["measuredResources"]["admission"] == chart
-    assert values["apps"]["ingestion-service"]["admissionEnv"] == ["INGESTION_IN_FLIGHT_PER_PROCESS"]
+    assert values["apps"]["ingestion-service"]["admissionEnv"] == ["INGESTION_IN_FLIGHT_PER_PROCESS",
+                                                                  "INGESTION_RETRY_AFTER_SECONDS"]
 
 
 def test_the_session_capacity_is_the_pool_over_one_authoring_guarantee():
