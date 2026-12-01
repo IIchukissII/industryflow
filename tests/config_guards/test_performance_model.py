@@ -23,12 +23,15 @@ MODEL = {
     "criteria": {"p95_ms": 500, "lag_growth_per_second": 5.0},
     "contention": {"burst": 0.5},
     "latency": {"mean_base_ms": 10, "mean_process_ms": 6, "mean_ack_ms": 15, "p95_base_ms": 0,
-                "p95_process_ms": 25, "p95_ack_ms": 50, "tail": 3.0, "refusal_ms": 50},
+                "p95_process_ms": 25, "p95_ack_ms": 50, "mean_edge_ms": 2500, "p95_edge_ms": 5000,
+                "tail": 3.0, "refusal_ms": 50},
     "memory": {"headroom": 1.1, "swap_slowdown": 1.0},
-    "ingest": {"part": "ingest", "edge": "edge", "stream": "stream", "idle_connections": 0},
-    "checked": {"processors_min": 2, "processors_max": 4, "rate_max": 1000},
+    "ingest": {"part": "ingest", "edge": "edge", "stream": "stream", "retry_after_s": 1,
+               "reading_interval_s": 0.5},
+    "checked": {"processors_min": 2, "processors_max": 4, "rate_max": 1000, "new_connections_max": 300},
     "parts": {
-        "edge": {"services": ["edge"], "path": "edge", "rest": 0.0, "work": 0.0002, "over": 0.0,
+        "edge": {"services": ["edge"], "path": "edge", "rest": 0.0, "work": 0.0002, "work_connection": 0.002,
+                 "over": 0.0, "memory_per_slot_kib": 0.16,
                  "stall_base": 0.5, "stall_scale": 2.0,
                  "memory_base_mib": 10, "cold_mib": 0, "memory_per_connection_kib": 32, "descriptors_own": 4},
         "ingest": {"services": ["ingest"], "path": "ingest", "var": "W", "per_process": 1.0, "rest": 0.1,
@@ -120,12 +123,23 @@ def test_the_evaluation_sizes_the_bound_the_edge_and_the_memory_from_the_states(
     h = pm.Host(4, 1.0, 8192, 4096)
     point, front = pm.evaluate(m, h, lambda procs, allot: 3 - procs["W"])
     a = point.allot
-    # The bound's admitted readings meet the criteria; the edge has the least processor that keeps the
-    # rate; its connections and memory are its states past capacity, within its limit.
+    # The bound's admitted readings meet the criteria; under all the load the edge can take, it refuses
+    # what it takes and the admitted readings keep the rate; its connections (those in flight and those
+    # kept open within the keepalive time) and memory are its states there, within its allotment.
     assert pm.judge(m, pm.run(m, h, a, point.rate)).ok
-    assert a["ingest"].bound >= 1 and 0 < a["edge"].cpu_limit < h.processors
-    past = pm.run(m, h, a, 2 * pm.edge_ceiling(m, h, a["edge"].cpu_limit))
-    assert max(s.connections for s in past) <= a["edge"].connections
+    assert a["ingest"].bound >= 1 and a["edge"].weight in pm.EDGE_WEIGHTS and a["edge"].cpu_limit is None
+    past = pm.run(m, h, a, 2 * pm.edge_ceiling(m, h, a))
+    tail = past[pm.SETTLE // 2:]
+    assert sum(s.parts["ingest"].served for s in tail) / len(tail) >= 0.98 * point.rate
+    assert all(s.refused > 0 for s in tail)
+    # A slot for every connection kept at the rate and every active one past it; past capacity the edge
+    # closes idle connections rather than refuse an active one.
+    carried = pm.run(m, h, a, point.rate)
+    assert max(s.connections for s in carried) <= a["edge"].connections
+    assert max(s.connections for s in carried) >= point.rate * min(m["ingest"]["reading_interval_s"],
+                                                                    a["edge"].keepalive_s)
+    assert max(s.active_connections for s in past) <= a["edge"].connections
+    assert all(s.connections_refused == 0 for s in past)
     assert all(not ps.killed for s in past for ps in s.parts.values())
     assert a["edge"].memory_mib >= a["edge"].memory_state_mib
     assert [p.sessions for p in front] == sorted(p.sessions for p in front)
@@ -150,3 +164,61 @@ def test_faster_processors_carry_more():
 def test_a_host_outside_the_checked_resources_is_an_extrapolation():
     assert pm.extrapolated(MODEL, pm.Host(8), 500)
     assert not pm.extrapolated(MODEL, pm.Host(4), 500)
+    # A fleet opening a connection per reading, past the new connections the edge was checked at.
+    m = model(ingest__reading_interval_s=5.0)
+    assert pm.extrapolated(m, pm.Host(4), 500, _edge(m, 1.5))
+    assert not pm.extrapolated(m, pm.Host(4), 500, _edge(m, 5.5))
+
+
+def _edge(m, keepalive):
+    a = pm.allotment(m, {"W": 1}, pm.Host(4))
+    a["edge"].keepalive_s = keepalive
+    return a
+
+
+def test_a_device_that_outwaits_the_keepalive_pays_a_handshake_per_reading():
+    """ADR-0052 dec 3: a device waiting longer between readings than the edge keeps its connection opens one
+    per reading, and the edge takes fewer readings per processor than for one that keeps it."""
+    m = model(ingest__reading_interval_s=5.0)
+    kept = pm.edge_ceiling(m, pm.Host(4), _edge(m, 5.5))
+    new = pm.edge_ceiling(m, pm.Host(4), _edge(m, 1.5))
+    assert pm.new_connection_share(m, _edge(m, 5.5)) == 0 and pm.new_connection_share(m, _edge(m, 1.5)) == 1
+    assert new < kept / 5
+
+
+def test_the_connections_held_are_the_devices_or_the_readings_within_the_keepalive():
+    m = model(ingest__reading_interval_s=5.0)
+    assert pm.held_connections(m, _edge(m, 5.5), 100) == 100 * 5.0      # one per device
+    assert pm.held_connections(m, _edge(m, 1.5), 100) == 100 * 1.5      # one per reading within it
+
+
+def test_the_keepalives_outlast_a_retry_and_the_longer_one_the_fleets_interval():
+    """ADR-0052 dec 1, 3: a refused device's retry finds its connection; the evaluation weighs keeping every
+    device's connection against a handshake per reading."""
+    m = model(ingest__reading_interval_s=5.0)
+    margin = m["criteria"]["p95_ms"] / 1000
+    assert pm.keepalives(m) == (5.0 + margin, m["ingest"]["retry_after_s"] + margin)
+    assert len(pm.keepalives(model(ingest__reading_interval_s=0.2))) == 1
+
+
+def test_short_of_memory_the_evaluation_admits_the_rate_that_fits():
+    """ADR-0051 dec 2: when a configuration's states at its capacity leave no room for one session, the
+    front holds the highest rate whose states do."""
+    m = model()
+    h = pm.Host(4, 1.0, 8192, 4096)
+    full, _ = pm.evaluate(m, h, lambda procs, allot: 1)
+    # Room for one session only while the ingest path holds no more in flight than at half the capacity.
+    procs, keepalive = full.states["processes"], full.states["keepalive"]
+    limit = pm.sized_capacity(m, h, procs, keepalive, rate=full.rate // 2)[2]["ingest"].bound
+    tight, _ = pm.evaluate(m, h, lambda p, allot: 1 if allot["ingest"].bound <= limit else 0)
+    assert 0 < tight.rate < full.rate and tight.allot["ingest"].bound <= limit
+
+
+def test_the_edge_saturates_not_linearly():
+    """ADR-0051 premise 3: the edge's wait hardly moves at low utilisation and grows without bound near its
+    workers' capacity: twice the handshakes cost far more than twice the wait."""
+    m = model(ingest__reading_interval_s=5.0)
+    h = pm.Host(4)
+    a = _edge(m, 1.5)
+    low, mid, high = (pm.run(m, h, a, r)[-1].p95_ms for r in (200, 400, 600))
+    assert (high - mid) > 2 * (mid - low) > 0

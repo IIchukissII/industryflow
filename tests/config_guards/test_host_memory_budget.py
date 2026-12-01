@@ -231,16 +231,20 @@ def test_a_larger_host_gives_the_pool_what_it_adds():
 
 def test_a_host_without_room_for_one_session_is_refused_naming_what_it_lacks():
     """ADR-0050 dec 4: the platform, the reserve and one authoring session's guarantee, or nothing starts. The
-    platform's memory is its states' at the allotment (ADR-0051 dec 7): on the floor host it leaves a pool;
-    a host smaller by that pool beyond one session's guarantee holds exactly one, one MiB less none."""
+    platform's memory is its states' at the allotment (ADR-0051 dec 7), and a host short of it admits a lower
+    rate (dec 2): it is refused only when no rate leaves one session room, naming what it lacks there; that
+    much more memory holds exactly one session."""
     floor = NEED["floor"]
     swap = int(floor["swap_mib"])
     least = host_memory.guarantees(NEED)["authoring"]
-    pool = int(host_memory.budget(NEED, int(floor["memory_mib"]), swap, processors=CPUS)["NOTEBOOK_MEMORY_SHARE_MIB"])
-    exact = int(floor["memory_mib"]) - (pool - least)
+    short = int(floor["memory_mib"]) - 200
+    with pytest.raises(ValueError, match=r"it lacks \d+ MiB of memory") as refused:
+        host_memory.budget(NEED, short, swap, processors=CPUS)
+    lacks = int(re.search(r"it lacks (\d+) MiB", str(refused.value)).group(1))
     with pytest.raises(ValueError, match="it lacks 1 MiB of memory"):
-        host_memory.budget(NEED, exact - 1, swap, processors=CPUS)
-    assert host_memory.budget(NEED, exact, swap, processors=CPUS)["NOTEBOOK_MEMORY_SHARE_MIB"] == str(least)
+        host_memory.budget(NEED, short + lacks - 1, swap, processors=CPUS)
+    out = host_memory.budget(NEED, short + lacks, swap, processors=CPUS)
+    assert int(out["NOTEBOOK_MEMORY_SHARE_MIB"]) >= least
 
 
 def test_the_smallest_deployment_holds_the_platform_and_one_session():
@@ -340,14 +344,18 @@ def test_the_ingest_bound_and_the_edge_come_from_the_evaluated_allotment():
     a = point.allot
     ingest, edge = model["ingest"]["part"], model["ingest"]["edge"]
     assert out["INGESTION_IN_FLIGHT_PER_PROCESS"] == str(-(-a[ingest].bound // a[ingest].processes))
-    clients, upstream = -(-a[edge].connections // CPUS), -(-a[edge].upstream // CPUS)
-    assert out["INGESTION_EDGE_UPSTREAM_KEEPALIVE"] == str(upstream)
-    assert out["INGESTION_EDGE_WORKER_CONNECTIONS"] == str(clients + upstream)
-    assert int(out["INGESTION_EDGE_OPEN_FILES"]) >= clients + upstream
+    slots = a[edge].connections + a[edge].upstream
+    assert out["INGESTION_EDGE_UPSTREAM_KEEPALIVE"] == str(-(-a[edge].upstream // CPUS))
+    # A worker has a slot for every connection the edge may hold, and a descriptor for each beside its own.
+    assert out["INGESTION_EDGE_WORKER_CONNECTIONS"] == str(slots)
+    assert int(out["INGESTION_EDGE_OPEN_FILES"]) == slots + int(model["parts"][edge]["descriptors_own"])
+    assert int(model["parts"][edge]["descriptors_own"]) > 0
+    assert out["INGESTION_EDGE_KEEPALIVE"] == f"{round(a[edge].keepalive_s * 1000)}ms"
+    assert a[edge].keepalive_s in host_memory.performance_model.keepalives(model)
     assert out["INGEST_CAPACITY_READINGS_PER_SECOND"] == str(point.rate)
-    # The edge's processor: the least that keeps the capacity, below the host's.
-    assert out["INGESTION_EDGE_CPUS"] == f"{a[edge].cpu_limit:.2f}"
-    assert 0 < float(out["INGESTION_EDGE_CPUS"]) < CPUS
+    # The edge's processor is a weight, never a limit.
+    assert out["INGESTION_EDGE_CPU_SHARES"] == str(round(a[edge].weight * 1024))
+    assert "INGESTION_EDGE_CPUS" not in out
 
 
 def test_the_chart_gives_a_pod_the_reference_deployments_allotment():
@@ -447,3 +455,18 @@ def test_the_deployment_names_its_running_parts_and_the_deploy_runs_them():
     assert job.returncode != 0 and "backup" in job.stderr
 
 
+
+
+def test_the_fleets_interval_is_the_operators_input(tmp_path, monkeypatch):
+    """ADR-0052 dec 3: the time between a device's readings is the deployment's fleet, given beside its
+    objective; unset, the reference fleet's; anything but a positive number refuses."""
+    model = host_memory.performance_model.load()
+    env = tmp_path / ".env"
+    monkeypatch.delenv("FLEET_READING_INTERVAL_SECONDS", raising=False)
+    env.write_text("")
+    assert host_memory.fleet(model, env) is model
+    env.write_text("FLEET_READING_INTERVAL_SECONDS=30\n")
+    assert host_memory.fleet(model, env)["ingest"]["reading_interval_s"] == 30.0
+    monkeypatch.setenv("FLEET_READING_INTERVAL_SECONDS", "0")
+    with pytest.raises(ValueError, match="more than 0"):
+        host_memory.fleet(model, env)

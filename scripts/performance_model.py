@@ -79,6 +79,8 @@ def load(path: pathlib.Path = MODEL, budget: pathlib.Path = BUDGET) -> dict:
         held = [need["services"][s] for s in services if s in need["services"]]
         p["memory_base_mib"] = sum(float(s["resident_mib"]) for s in held)
         p["cold_mib"] = sum(float(s["cold_mib"]) for s in held)
+        # Its processor weight: each of its services' share (a container's default 1024), in containers.
+        p.setdefault("weight", len(services) * float(p.get("cpu_shares", 1024)) / 1024)
         procs = [s["processes"] for s in held if "processes" in s]
         if procs:
             p["measured_processes"] = int(procs[0]["measured_processes"])
@@ -138,7 +140,7 @@ class Host:
 class Allotment:
     """What one part is given (ADR-0051 dec 3)."""
     processes: int = 1
-    weight: float = 1.0
+    weight: float = 1.0                  # processor weight, in containers of the default share
     cpu_limit: float | None = None       # cores; None: no limit
     memory_mib: float | None = None      # None: what its state needs
     swap_mib: float | None = None
@@ -146,6 +148,8 @@ class Allotment:
     connections: int | None = None       # the edge's, from its clients
     upstream: int | None = None          # the edge's, to the ingest path
     memory_state_mib: float | None = None  # the peak memory state it was sized from
+    keepalive_s: float | None = None     # the edge's: how long it keeps a client's idle connection
+    refusals: float | None = None        # the edge's: refusals per second past capacity it has slots for
 
 
 @dataclass
@@ -167,13 +171,17 @@ class State:
     rate: float
     admitted: float = 0.0
     refused: float = 0.0
+    taken: float = 0.0
     in_flight: float = 0.0
     backlog: float = 0.0
     stage_mean_ms: float = 0.0
+    inside_ms: float = 0.0
+    mean_ms: float = 0.0
     stage_p95_ms: float = 0.0
     p95_ms: float = 0.0
     outside: float = 0.0
     connections: float = 0.0
+    active_connections: float = 0.0
     connections_refused: float = 0.0
     free_cores: float = 0.0
     parts: dict = field(default_factory=dict)
@@ -227,11 +235,54 @@ def stall(p: dict, g: float) -> float:
     return float(p.get("stall_base", 0.0)) + float(p.get("stall_scale", 0.0)) * g
 
 
+def keepalives(model: dict) -> tuple[float, ...]:
+    """The times the edge may keep a client's connection open after its last request. Each outlasts a
+    refusal's retry interval and the latency the criteria allow, so a refused device's retry finds its
+    connection; the longer one also outlasts the fleet's interval between a device's readings, so every
+    device keeps its connection (ADR-0052 dec 3). Which one is the evaluation's: the kept connections'
+    memory against a handshake per reading."""
+    margin = float(model["criteria"]["p95_ms"]) / 1000
+    short = float(model["ingest"]["retry_after_s"]) + margin
+    keep = max(float(model["ingest"]["reading_interval_s"]) + margin, short)
+    return (keep,) if keep == short else (keep, short)
+
+
+def new_connection_share(model: dict, allot: dict) -> float:
+    """The share of readings that arrive on a new connection: every one when a device waits longer between
+    readings than the edge keeps its connection, none otherwise."""
+    k = allot[model["ingest"]["edge"]].keepalive_s
+    return 0.0 if k is None or float(model["ingest"]["reading_interval_s"]) < k else 1.0
+
+
+def held_connections(model: dict, allot: dict, taken: float) -> float:
+    """The connections the clients keep open between readings: one per device while it keeps its connection
+    (the rate times the interval between a device's readings), else one per reading within the keepalive."""
+    k = allot[model["ingest"]["edge"]].keepalive_s
+    if k is None:
+        return 0.0
+    return taken * min(float(model["ingest"]["reading_interval_s"]), k)
+
+
+def edge_per_reading(model: dict, allot: dict) -> float:
+    """The edge's processor time per reading it takes: its own work, the ingest path's per refusal, and a
+    new connection's handshake for the share of readings that arrive on one."""
+    e = model["parts"][model["ingest"]["edge"]]
+    return (float(e["work"]) + float(model["parts"][model["ingest"]["part"]].get("work_refused", 0.0))
+            + float(e.get("work_connection", 0.0)) * new_connection_share(model, allot))
+
+
 def rest(p: dict, a: Allotment, ingest_processes: int) -> float:
     """A part's processor time at rest: its own, each process beyond the first, each ingest process it
     serves (the stream's broker holds a producer per ingest process)."""
     return (float(p["rest"]) + float(p.get("rest_per_process", 0.0)) * (a.processes - 1)
             + float(p.get("rest_per_ingest_process", 0.0)) * ingest_processes)
+
+
+def _workers_queueing(c: int, x: float) -> float:
+    """A stage of ``c`` servers' wait factor at utilisation ``x``: Erlang C over c (1 - x), the M/M/c wait in
+    service times; at saturation it stops just below it, the fluid state carrying the rest."""
+    x = min(max(x, 0.0), 0.99)
+    return _erlang_c(c, c * x) / (c * (1 - x))
 
 
 def _queueing(x: float) -> float:
@@ -255,13 +306,15 @@ def step(model: dict, host: Host, allot: dict, rate: float, prev: State | None) 
     g = contention(model, host, sum(ps.cores for ps in prev.parts.values()) if prev else 0.0)
     r = {k: stall(p, g) for k, p in parts.items()}
 
-    # The edge terminates at most what its processor allows; past that, clients wait in the kernel's accept
-    # queue, outside the platform. Of what it takes, what fits under the ingest path's bound is admitted, the
-    # rest refused.
-    e = parts[edge]
-    e_cores = min(allot[edge].cpu_limit or host.processors, host.processors)
-    taken = min(rate, e_cores * host.speed / (float(e["work"]) + float(parts[ingest].get("work_refused", 0.0))))
+    # The edge terminates at most what the processor it got allows (the second before: its share by weight
+    # and what was free); past that, clients wait in the kernel's accept queue, outside the platform. Of
+    # what it takes, what fits under the ingest path's bound is admitted, the rest refused.
+    e_cores = (prev.parts[edge].cores + prev.free_cores) if prev else float(host.processors)
+    if allot[edge].cpu_limit is not None:
+        e_cores = min(e_cores, allot[edge].cpu_limit)
+    taken = min(rate, e_cores * host.speed / edge_per_reading(model, allot))
     s.outside = rate - taken
+    s.taken = taken
     # The readings in flight are the backlog and those in the stages, each for its stage time: the bound
     # admits what keeps them within it, the second's service freeing places.
     bound = allot[ingest].bound
@@ -270,7 +323,17 @@ def step(model: dict, host: Host, allot: dict, rate: float, prev: State | None) 
     stage_s = (prev.stage_mean_ms if prev else 0.0) / 1000
     room = math.inf if bound is None else max(0.0, bound - backlog + served_prev * TICK) / (TICK + stage_s)
     admitted = min(taken, room)
-    s.admitted, s.refused = admitted, taken - admitted
+    refused = taken - admitted
+    if allot[edge].connections is not None and refused > 0:
+        # A refusal holds a slot while it is answered; past its slots the edge takes no more, and the rest
+        # wait outside.
+        inside_s = (prev.inside_ms if prev else 0.0) / 1000
+        free_slots = max(0.0, allot[edge].connections - admitted * inside_s)
+        refused = min(refused, free_slots / (float(lat["refusal_ms"]) / 1000))
+        taken = admitted + refused
+        s.outside = rate - taken
+        s.taken = taken
+    s.admitted, s.refused = admitted, refused
 
     # Each part's arrivals: the ingest path's parts take the offered and admitted readings; the stream's
     # parts what the ingest path served (the previous second's, a fluid lag of one step).
@@ -292,6 +355,8 @@ def step(model: dict, host: Host, allot: dict, rate: float, prev: State | None) 
         want = arrivals[k] + (pq[k] / TICK if p.get("path") is None else 0.0)
         refused = s.refused if p.get("path") in ("edge", "ingest") else 0.0
         d = rest(p, a, n_ingest) + float(p["work"]) * want + float(p.get("work_refused", 0.0)) * refused
+        if p.get("path") == "edge":
+            d += float(p.get("work_connection", 0.0)) * new_connection_share(model, allot) * want
         c = a.processes * float(p.get("per_process", math.inf)) / (1 + r[k])
         wall = float(p.get("wait_s", 0.0))
         if wall > 0:
@@ -321,8 +386,13 @@ def step(model: dict, host: Host, allot: dict, rate: float, prev: State | None) 
                + float(p.get("memory_per_process_mib", 0.0)) * (a.processes - int(p.get("measured_processes", 1)))
                + float(p.get("memory_per_rate_kib", 0.0)) * (arrivals[k] - model["reference_rate"]) / 1024
                + float(p.get("memory_per_item_kib", 0.0)) * q_items / 1024)
-        if p.get("path") == "edge" and prev is not None:
-            mem += float(p.get("memory_per_connection_kib", 0.0)) * prev.connections / 1024
+        if p.get("path") == "edge":
+            if prev is not None:
+                mem += float(p.get("memory_per_connection_kib", 0.0)) * prev.connections / 1024
+            if a.connections is not None:
+                # Each worker's connection slots, allocated at its start, one per connection it may hold.
+                slots = (a.connections + (a.upstream or 0)) * host.processors
+                mem += float(p.get("memory_per_slot_kib", 0.0)) * slots / 1024
         limit = a.memory_mib if a.memory_mib is not None else mem
         ps.memory_mib = min(mem, limit)
         ps.swap_mib = max(0.0, mem - limit)
@@ -367,16 +437,37 @@ def step(model: dict, host: Host, allot: dict, rate: float, prev: State | None) 
     backlog_ms = 1000 * s.backlog / thru
     s.in_flight = s.backlog + admitted * stage_mean / 1000
     s.stage_mean_ms, s.stage_p95_ms = stage_mean, stage_p95
+    # The edge, one worker per processor: an M/M/c stage at its demand stretched by its processor wait
+    # (sweep 8: its handshakes saturate it, the wait growing four times from 300 to 450 new connections/s).
+    workers = max(1, int(host.processors))
+    f_edge = _workers_queueing(workers, need[edge] * (1 + r[edge]) / workers)
+    # A request waiting for an edge worker waits in its accept queue, bounded by the slots; the time a
+    # connection is held for a reading is the platform's past it.
     inside_ms = float(lat["mean_base_ms"]) + stage_mean + backlog_ms
-    # Past the edge's processor its clients queue without bound in the kernel, outside the platform.
-    s.p95_ms = (math.inf if s.outside > 1e-9 else
-                float(lat["p95_base_ms"]) + stage_p95 + float(lat["tail"]) * backlog_ms)
+    s.inside_ms = inside_ms
+    s.mean_ms = inside_ms + float(lat["mean_edge_ms"]) * f_edge
+    # Past the processor the edge gets its clients queue without bound in the kernel, outside the platform.
+    s.p95_ms = (math.inf if s.outside > 1e-6 * max(rate, 1.0) else
+                float(lat["p95_base_ms"]) + stage_p95 + float(lat["tail"]) * backlog_ms
+                + float(lat["p95_edge_ms"]) * f_edge)
     # The edge's connections: every request the clients hold, admitted ones for their latency, refused ones
-    # for the time a refusal takes.
-    s.connections = (s.admitted * min(inside_ms, 1e6) + s.refused * float(lat["refusal_ms"])) / 1000 \
-        + float(model["ingest"].get("idle_connections", 0.0))
+    # for the time a refusal takes; and the connections the clients keep open between requests, at most one
+    # for each reading taken within the keepalive time.
+    refusal_s = float(lat["refusal_ms"]) / 1000
+    if allot[edge].connections is not None and s.refused > 0:
+        # With this second's latency known, refusals beyond the slots the admitted readings leave wait outside.
+        fits = max(0.0, allot[edge].connections - s.admitted * min(inside_ms, 1e6) / 1000) / refusal_s
+        if s.refused > fits:
+            s.outside += s.refused - fits
+            s.taken -= s.refused - fits
+            s.refused = fits
+    s.active_connections = (s.admitted * min(inside_ms, 1e6) + s.refused * float(lat["refusal_ms"])) / 1000
+    s.connections = s.active_connections + held_connections(model, allot, s.taken)
     if allot[edge].connections is not None:
-        s.connections_refused = max(0.0, s.connections - allot[edge].connections)
+        # Past its slots the edge closes idle connections to take new ones; only an active connection
+        # without a slot is refused.
+        s.connections_refused = max(0.0, s.active_connections - allot[edge].connections)
+        s.connections = min(s.connections, max(allot[edge].connections, s.active_connections))
     return s
 
 
@@ -439,7 +530,8 @@ def allotment(model: dict, processes: dict, host: Host) -> dict:
     """The allotments for these process counts, before the evaluation sizes their memory and bounds."""
     out = {}
     for k, p in model["parts"].items():
-        out[k] = Allotment(processes=int(processes.get(p.get("var"), 1)) if p.get("var") else 1)
+        out[k] = Allotment(processes=int(processes.get(p.get("var"), 1)) if p.get("var") else 1,
+                           weight=float(p.get("weight", 1.0)))
     return out
 
 
@@ -458,10 +550,13 @@ class Evaluation:
     extrapolated: bool = False
 
 
-def size(model: dict, host: Host, allot: dict, rate: int) -> dict:
-    """The allotments' memory, bound and connections from the states (dec 7): the ingest path's bound, the
-    most readings in flight whose p95 meets the criteria at ``rate``; each part's memory, its peak at that
-    rate and at the heaviest load the edge takes past it; the edge's connections, its peak there."""
+def size(model: dict, host: Host, allot: dict, rate: int, refusals: float | None = None) -> dict:
+    """The allotments' bound, edge weight, connections and memory from the states (dec 7): the ingest path's
+    bound, the most readings in flight whose p95 meets the criteria at ``rate``; the edge's weight, the
+    largest at which, under all the load it can take, the admitted readings keep ``rate``; its connections
+    and every part's memory, their peaks at ``rate`` and under that load: a slot for every connection kept
+    at ``rate``, and for every refusal under way at ``refusals`` per second past it (None: all the edge can
+    take); past its slots the edge closes idle connections, and what it cannot take waits outside."""
     crit_ms = float(model["criteria"]["p95_ms"])
     ingest, edge = model["ingest"]["part"], model["ingest"]["edge"]
     sized = copy.deepcopy(allot)
@@ -473,58 +568,72 @@ def size(model: dict, host: Host, allot: dict, rate: int) -> dict:
     thru = at.parts[ingest].served
     backlog_ms = max(0.0, (crit_ms - float(lat["p95_base_ms"]) - at.stage_p95_ms) / float(lat["tail"]))
     sized[ingest].bound = max(1, int(thru * (at.stage_mean_ms + backlog_ms) / 1000))
-    # The edge's processor: the least that keeps the capacity, so that past it the edge takes no processor
-    # the admitted readings need (ADR-0051 dec 7).
-    sized[edge].cpu_limit = edge_limit(model, host, sized, rate)
-    # Past capacity: as much as the edge can take with that processor, every refusal clean.
-    past = run(model, host, sized, 2 * edge_ceiling(model, host, sized[edge].cpu_limit))
+    # Past capacity the edge refuses what it takes; what it cannot take waits outside. Its weight is the
+    # largest at which the admitted readings still get the processor for ``rate``: it refuses as much as it
+    # can without taking from them (ADR-0051 dec 7, ADR-0052 dec 3).
+    flood = 2 * edge_ceiling(model, host, sized)
+    sized[edge].weight = edge_weight(model, host, sized, rate, flood)
     carried = run(model, host, sized, rate)
+    past = run(model, host, sized, flood)
     headroom = float(model["memory"]["headroom"])
+    # A slot for every connection kept up to capacity, so no device loses its connection there, and for
+    # every active one past it at the refusals it is sized for; past capacity the edge closes idle ones
+    # rather than hold more.
+    refusal_s = float(model["latency"]["refusal_ms"]) / 1000
+    tail = past[SETTLE // 2:]
+    sized[edge].refusals = (sum(s.refused for s in tail) / len(tail)) if refusals is None else refusals
+    active = max(s.active_connections - s.refused * refusal_s + min(s.refused, sized[edge].refusals) * refusal_s
+                 for s in past)
+    sized[edge].connections = int(math.ceil(max(max(s.connections for s in carried), active) * headroom))
+    # To the ingest path: every reading in flight and every refusal under way.
+    sized[edge].upstream = int(math.ceil(max(s.in_flight + min(s.refused, sized[edge].refusals) * refusal_s
+                                             for s in past + carried) * headroom))
+    # The memory with the connections sized (the edge's slots are allocated from them).
+    carried = run(model, host, sized, rate)
+    past = run(model, host, sized, flood)
     for k in model["parts"]:
         sized[k].memory_state_mib = max(peak(carried, k), peak(past, k))
         sized[k].memory_mib = sized[k].memory_state_mib * headroom
         sized[k].swap_mib = float(model["parts"][k].get("cold_mib", 0.0))
-    sized[edge].connections = int(math.ceil(max(s.connections for s in past + carried) * headroom))
-    # To the ingest path: every reading in flight and every refusal under way.
-    refusal_s = float(model["latency"]["refusal_ms"]) / 1000
-    sized[edge].upstream = int(math.ceil(max(s.in_flight + s.refused * refusal_s for s in past + carried)
-                                         * headroom))
     return sized
 
 
-def edge_ceiling(model: dict, host: Host, cores: float | None = None) -> float:
+def edge_ceiling(model: dict, host: Host, allot: dict, cores: float | None = None) -> float:
     """The most requests per second the edge can take with ``cores`` (every processor when None), at its
-    work per request and the ingest path's per refusal. Past it, clients wait in the kernel's queue."""
+    processor time per reading. Past it, clients wait in the kernel's queue."""
+    return min(cores or host.processors, host.processors) * host.speed / edge_per_reading(model, allot)
+
+
+EDGE_WEIGHTS = (8.0, 4.0, 2.0, 1.0, 0.5, 0.25, 0.125, 0.0625)
+
+
+def edge_weight(model: dict, host: Host, allot: dict, rate: int, flood: float) -> float:
+    """The largest of the edge's processor weights at which the ingest path still admits ``rate`` while the
+    clients offer ``flood``: the edge takes and refuses all it can without the admitted readings' processor."""
     edge, ingest = model["ingest"]["edge"], model["ingest"]["part"]
-    per = float(model["parts"][edge]["work"]) + float(model["parts"][ingest].get("work_refused", 0.0))
-    return min(cores or host.processors, host.processors) * host.speed / per
-
-
-def edge_limit(model: dict, host: Host, allot: dict, rate: int) -> float:
-    """The least processor for the edge at which the allotment still carries ``rate``: from what its
-    requests need at that rate up, in steps of a hundredth of a processor."""
-    edge = model["ingest"]["edge"]
-    need = float(model["parts"][edge]["work"]) * rate / host.speed
     trial = copy.deepcopy(allot)
-    cores = max(0.01, math.ceil(need * 100) / 100)
-    while cores < host.processors:
-        trial[edge].cpu_limit = cores
-        if judge(model, run(model, host, trial, rate)).ok:
-            return cores
-        cores = round(cores + 0.01, 2)
-    return float(host.processors)
+    for w in EDGE_WEIGHTS:
+        trial[edge].weight = w
+        tail = run(model, host, trial, flood)[SETTLE // 2:]
+        served = sum(s.parts[ingest].served for s in tail) / len(tail)
+        if served >= 0.98 * rate and not any(ps.killed for s in tail for ps in s.parts.values()):
+            return w
+    return EDGE_WEIGHTS[-1]
 
 
-def sized_capacity(model: dict, host: Host, procs: dict) -> tuple[int, str, dict | None]:
-    """The rate these process counts carry once their allotments are sized from their states, the part that
-    bounds it, and the allotments."""
+def sized_capacity(model: dict, host: Host, procs: dict, keepalive: float,
+                   rate: int | None = None, refusals: float | None = None) -> tuple[int, str, dict | None]:
+    """The rate these process counts carry with the edge keeping connections ``keepalive`` seconds, once
+    their allotments are sized from their states, the part that bounds it, and the allotments; with
+    ``rate``, the allotments sized to admit that rate instead of the most they carry."""
     base = allotment(model, procs, host)
-    rate, _ = capacity(model, host, base)
-    if rate <= 0:
+    base[model["ingest"]["edge"]].keepalive_s = keepalive
+    top, _ = capacity(model, host, base)
+    if top <= 0:
         return 0, "", None
-    sized = size(model, host, base, rate)
-    rate, why = capacity(model, host, sized)
-    return rate, why, sized
+    sized = size(model, host, base, min(top, rate) if rate else top, refusals)
+    carried, why = capacity(model, host, sized)
+    return (min(carried, rate) if rate else carried), why, sized
 
 
 def candidates(model: dict, processors: int) -> list[dict]:
@@ -533,22 +642,55 @@ def candidates(model: dict, processors: int) -> list[dict]:
 
 
 def evaluate(model: dict, host: Host, sessions_for, objective: str = "rate") -> tuple[Evaluation, list]:
-    """Every process configuration sized from its states, the front of rate against sessions, and the point
-    the objective chooses (dec 2, 3, 7)."""
+    """Every process configuration and edge keepalive sized from its states, the front of rate against
+    sessions, and the point the objective chooses (dec 2, 3, 7). A configuration whose states at its
+    capacity leave no room for one session admits the highest rate whose states do."""
     points = []
     for procs in candidates(model, host.processors):
-        rate, why, sized = sized_capacity(model, host, procs)
-        if rate <= 0:
-            continue
-        n = sessions_for(procs, sized)
-        if n >= 1:
-            points.append(Evaluation(rate, n, sized, why, states={"processes": procs}))
+        for keepalive in keepalives(model):
+            rate, why, sized = sized_capacity(model, host, procs, keepalive)
+            if rate <= 0:
+                continue
+            n = sessions_for(procs, sized)
+            if n < 1:
+                rate, why, sized, n = _fitting(model, host, procs, keepalive, rate, sessions_for)
+            if n >= 1:
+                points.append(Evaluation(rate, n, sized, why, states={"processes": procs, "keepalive": keepalive}))
     front = []
     for p in sorted(points, key=lambda p: (-p.sessions, -p.rate, sum(p.states["processes"].values()))):
         if not any(q.sessions >= p.sessions and q.rate >= p.rate for q in front):
             front.append(p)
     front.sort(key=lambda p: p.sessions)
     return choose(front, objective), front
+
+
+def _fitting(model: dict, host: Host, procs: dict, keepalive: float, top: int, sessions_for):
+    """When the states at ``top`` leave no room for one session: first fewer clean refusals past capacity
+    (the edge's slots for them), then, without any, the highest rate below ``top`` whose states leave
+    room, each by bisection; the rate 0 when none does."""
+    def fits(rate, refusals):
+        carried, why, sized = sized_capacity(model, host, procs, keepalive, rate=rate, refusals=refusals)
+        n = sessions_for(procs, sized) if sized else 0
+        return (carried, why, sized, n) if n >= 1 else None
+
+    best = fits(top, 0.0)
+    if best:
+        full = sized_capacity(model, host, procs, keepalive, rate=top)[2]
+        lo, hi = 0.0, full[model["ingest"]["edge"]].refusals
+        while hi - lo > max(1.0, hi / 100):
+            mid = (lo + hi) / 2
+            got = fits(top, mid)
+            lo, hi, best = (mid, hi, got) if got else (lo, mid, best)
+        return best
+    lo, hi, best = 0, top, (0, "", None, 0)
+    while hi - lo > max(1, top // 100):
+        mid = (lo + hi) // 2
+        got = fits(mid, 0.0)
+        if got:
+            lo, best = mid, (got[0], "memory: one notebook session", got[2], got[3])
+        else:
+            hi = mid
+    return best
 
 
 def choose(points: list[Evaluation], objective: str) -> Evaluation:
@@ -576,14 +718,18 @@ def gradient(model: dict, host: Host, point: Evaluation) -> dict:
     """What one more processor, or one more process of each process-run part, adds to the chosen point's
     rate (dec 5), each neighbour's allotments sized from its own states."""
     base = point.rate
-    procs = point.states["processes"]
+    procs, keepalive = point.states["processes"], point.states["keepalive"]
     more = Host(host.processors + 1, host.speed, host.memory_mib, host.swap_mib)
-    out = {"processor": sized_capacity(model, more, procs)[0] - base}
+    out = {"processor": sized_capacity(model, more, procs, keepalive)[0] - base}
     for var in procs:
-        out[var] = sized_capacity(model, host, {**procs, var: procs[var] + 1})[0] - base
+        out[var] = sized_capacity(model, host, {**procs, var: procs[var] + 1}, keepalive)[0] - base
     return out
 
 
-def extrapolated(model: dict, host: Host, rate: int) -> bool:
+def extrapolated(model: dict, host: Host, rate: int, allot: dict | None = None) -> bool:
+    """Whether a prediction lies outside what the model was checked over (dec 6): the processors, the rate,
+    and the new connections per second the edge takes when the fleet opens one per reading."""
     c = model["checked"]
-    return not (c["processors_min"] <= host.processors <= c["processors_max"] and rate <= c["rate_max"])
+    new = rate * (new_connection_share(model, allot) if allot else 0.0)
+    return not (c["processors_min"] <= host.processors <= c["processors_max"] and rate <= c["rate_max"]
+                and new <= c["new_connections_max"])

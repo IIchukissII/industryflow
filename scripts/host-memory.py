@@ -173,15 +173,35 @@ def counted(need: dict, counts: dict | None) -> dict:
     return {**need, "services": services}
 
 
-def objective(env: pathlib.Path) -> str:
-    """The operator's point on the front (ADR-0051 dec 2): PERFORMANCE_OBJECTIVE from the environment, else
-    from the env file; unset is the highest rate beside one notebook session."""
-    raw = os.environ.get("PERFORMANCE_OBJECTIVE")
+def setting(env: pathlib.Path, name: str) -> str:
+    """An operator's input from the environment, else from the env file; empty when unset."""
+    raw = os.environ.get(name)
     if raw is None:
         text = env.read_text() if env.exists() else ""
-        found = re.findall(r"^PERFORMANCE_OBJECTIVE=(.*)$", text, flags=re.M)
+        found = re.findall(rf"^{name}=(.*)$", text, flags=re.M)
         raw = found[-1].strip().strip("'\"") if found else ""
-    return raw or "rate"
+    return raw
+
+
+def objective(env: pathlib.Path) -> str:
+    """The operator's point on the front (ADR-0051 dec 2): PERFORMANCE_OBJECTIVE; unset is the highest rate
+    beside one notebook session."""
+    return setting(env, "PERFORMANCE_OBJECTIVE") or "rate"
+
+
+def fleet(model: dict, env: pathlib.Path) -> dict:
+    """The model with the deployment's fleet (ADR-0052 dec 3): FLEET_READING_INTERVAL_SECONDS, the time
+    between two readings of one device; unset, the reference fleet's."""
+    raw = setting(env, "FLEET_READING_INTERVAL_SECONDS")
+    if not raw:
+        return model
+    try:
+        interval = float(raw)
+    except ValueError:
+        raise ValueError(f"FLEET_READING_INTERVAL_SECONDS={raw!r}: seconds, a number") from None
+    if not interval > 0:
+        raise ValueError(f"FLEET_READING_INTERVAL_SECONDS={raw!r}: more than 0 seconds")
+    return {**model, "ingest": {**model["ingest"], "reading_interval_s": interval}}
 
 
 def platform_limits(need: dict, swap_mib: int | None = None) -> dict:
@@ -290,17 +310,18 @@ def evaluate(need: dict, model: dict, host_mib: int, swap_mib: int, *, processor
 
 def admission(model: dict, point, processors: int) -> dict:
     """The ingest path's bound and the edge's sizing at the chosen allotment (ADR-0052 dec 2, 3): each
-    ingestion process's share of the readings in flight; per edge worker, one per processor, its share of
-    the connections from the clients and of those to the service, a descriptor for each and those the worker
-    holds of its own (listening sockets, logs)."""
+    ingestion process's share of the readings in flight; the time the edge keeps a client's connection
+    open; per edge worker, one per processor, slots for every connection the edge may hold (the kernel
+    hands a worker as many as it takes), the kept-alive pool to the service its share, a descriptor for
+    each slot and those the worker holds of its own (listening sockets, logs, pipes)."""
     ingest, edge = model["ingest"]["part"], model["ingest"]["edge"]
     a = point.allot
-    clients = math.ceil(a[edge].connections / processors)
-    upstream = math.ceil(a[edge].upstream / processors)
+    slots = a[edge].connections + a[edge].upstream
     return {"INGESTION_IN_FLIGHT_PER_PROCESS": str(math.ceil(a[ingest].bound / a[ingest].processes)),
-            "INGESTION_EDGE_UPSTREAM_KEEPALIVE": str(upstream),
-            "INGESTION_EDGE_WORKER_CONNECTIONS": str(clients + upstream),
-            "INGESTION_EDGE_OPEN_FILES": str(clients + upstream + int(model["parts"][edge]["descriptors_own"]))}
+            "INGESTION_EDGE_KEEPALIVE": f"{round(a[edge].keepalive_s * 1000)}ms",
+            "INGESTION_EDGE_UPSTREAM_KEEPALIVE": str(math.ceil(a[edge].upstream / processors)),
+            "INGESTION_EDGE_WORKER_CONNECTIONS": str(slots),
+            "INGESTION_EDGE_OPEN_FILES": str(slots + int(model["parts"][edge]["descriptors_own"]))}
 
 
 def budget(need: dict, host_mib: int, swap_mib: int, driver: str = "systemd", *, processors: int,
@@ -350,9 +371,9 @@ def budget(need: dict, host_mib: int, swap_mib: int, driver: str = "systemd", *,
     out["INGEST_CAPACITY_READINGS_PER_SECOND"] = str(point.rate)
     out.update({k: str(v) for k, v in counts.items()})
     out.update(admission(model, point, processors))
-    # The edge's processor, the least that keeps the capacity (ADR-0051 dec 7): a single host's, where the
-    # edge shares the processors with the platform.
-    out["INGESTION_EDGE_CPUS"] = f"{point.allot[model['ingest']['edge']].cpu_limit:.2f}"
+    # The edge's processor weight (ADR-0051 dec 7, ADR-0052 dec 3): on a single host, where it shares the
+    # processors with the platform, the largest at which the admitted readings keep the capacity.
+    out["INGESTION_EDGE_CPU_SHARES"] = str(round(point.allot[model["ingest"]["edge"]].weight * 1024))
     out["NOTEBOOK_SESSION_CAPACITY"] = str(pool // least["authoring"])
     return out
 
@@ -393,13 +414,19 @@ def heaps(need: dict, memory: dict, reserve: int) -> dict:
 
 
 def chart_point(need: dict):
-    """The reference deployment's evaluated point (ADR-0051 dec 7): a pod carries the reference rate, its
-    memory the states its allotment holds there, its bound and edge sizing that allotment's."""
+    """The reference deployment's evaluated point (ADR-0051 dec 4, 7): a pod carries what the reference
+    host's processors carry, its memory the states its allotment holds there, its bound and edge sizing that
+    allotment's. A cluster's notebook sessions run on their own nodes, so a node's memory is not shared
+    with them: the evaluation leaves the single host's notebook pool out."""
     model = performance_model.load()
     r = model["reference"]
-    point, _ = evaluate(need, model, int(need["reference"]["host_mib"]), int(r["swap_mib"]),
-                        processors=int(r["processors"]), speed=1.0)
+    point, _ = evaluate(need, model, CLUSTER_NODE_MIB, int(r["swap_mib"]), processors=int(r["processors"]),
+                        speed=1.0)
     return model, point
+
+
+# A node's memory for the chart's evaluation: no single host's notebook pool bounds a pod.
+CLUSTER_NODE_MIB = 1 << 20
 
 
 def chart_resources(need: dict) -> dict:
@@ -512,7 +539,11 @@ def main() -> int:
     swap = a.swap_total_mb if a.swap_total_mb is not None else swap_total_mib()
     processors = a.cpus or cpus()
     driver = a.cgroup_driver or cgroup_driver()
-    model = performance_model.load()
+    try:
+        model = fleet(performance_model.load(), env)
+    except ValueError as e:
+        print(f"host-memory: {e}", file=sys.stderr)
+        return 2
     spd = a.speed if a.speed is not None else performance_model.speed(model, performance_model.calibrate(processors))
     goal = objective(env)
     try:
@@ -521,9 +552,13 @@ def main() -> int:
                         profiles=profiles, model=model)
         point, front = evaluate(need, model, host, swap, processors=processors, speed=spd, objective=goal,
                                 profiles=profiles)
+        print(f"host-memory: fleet: a reading every {model['ingest']['reading_interval_s']} s per device; the "
+              f"edge keeps a connection {point.states['keepalive']} s and refuses up to "
+              f"{round(point.allot[model['ingest']['edge']].refusals)} readings/s past capacity cleanly",
+              file=sys.stderr)
         machine = performance_model.Host(processors, spd, host, swap)
         more = performance_model.gradient(model, machine, point)
-        extra = performance_model.extrapolated(model, machine, point.rate)
+        extra = performance_model.extrapolated(model, machine, point.rate, point.allot)
         print(f"host-memory: objective {goal}; processors at {spd:.2f} of the reference; above "
               f"{point.rate} readings/s bounded by {point.bound_by}; one more adds {more} readings/s"
               + ("; EXTRAPOLATED beyond the resources the model was checked over" if extra else ""),

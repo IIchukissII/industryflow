@@ -860,6 +860,7 @@ services:
       INGESTION_EDGE_UPSTREAM_KEEPALIVE: ${INGESTION_EDGE_UPSTREAM_KEEPALIVE:?run scripts/host-memory.py}
       INGESTION_EDGE_WORKER_CONNECTIONS: ${INGESTION_EDGE_WORKER_CONNECTIONS:?run scripts/host-memory.py}
       INGESTION_EDGE_OPEN_FILES: ${INGESTION_EDGE_OPEN_FILES:?run scripts/host-memory.py}
+      INGESTION_EDGE_KEEPALIVE: ${INGESTION_EDGE_KEEPALIVE:?run scripts/host-memory.py}
     depends_on:
       ingestion-service:
         condition: service_healthy
@@ -870,9 +871,10 @@ services:
     restart: unless-stopped
     mem_limit: ${INGESTION_EDGE_MEM_LIMIT:?run scripts/host-memory.py}
     memswap_limit: ${INGESTION_EDGE_MEMSWAP_LIMIT:?run scripts/host-memory.py}
-    # The least processor that keeps the capacity: past it, the edge takes none the admitted readings need
-    # (ADR-0051 dec 7, ADR-0052).
-    cpus: ${INGESTION_EDGE_CPUS:?run scripts/host-memory.py}
+    # Its processor weight, the largest at which the admitted readings keep the capacity while the edge
+    # refuses the rest (ADR-0051 dec 7, ADR-0052 dec 3). A weight, never a limit: a limit throttles the
+    # edge's bursts even at a third of it.
+    cpu_shares: ${INGESTION_EDGE_CPU_SHARES:?run scripts/host-memory.py}
 
   # Re-signs the issuing intermediate's CRL before it expires (ADR-0007 dec 8). An expired CRL
   # makes the edge refuse EVERY device. It uses only the intermediate key, which already lives in

@@ -22,7 +22,8 @@ from _repo import ROOT
 EDGE = ROOT / "services" / "ingestion_edge"
 CONF = (EDGE / "nginx.conf").read_text()
 MAIN = (EDGE / "nginx-main.conf").read_text()
-SIZED = ("INGESTION_EDGE_UPSTREAM_KEEPALIVE", "INGESTION_EDGE_WORKER_CONNECTIONS", "INGESTION_EDGE_OPEN_FILES")
+SIZED = ("INGESTION_EDGE_UPSTREAM_KEEPALIVE", "INGESTION_EDGE_WORKER_CONNECTIONS", "INGESTION_EDGE_OPEN_FILES",
+         "INGESTION_EDGE_KEEPALIVE")
 CODE = "\n".join(line.split("#", 1)[0] for line in CONF.splitlines())
 
 
@@ -80,7 +81,29 @@ def test_compose_renders_both_templates_with_the_derived_variables_only():
     assert used == set(SIZED), used
 
 
-def test_compose_limits_the_edge_to_the_processor_the_model_derives():
-    """ADR-0051 dec 7: past capacity the edge takes no processor the admitted readings need."""
+def test_compose_gives_the_edge_the_weight_the_model_derives_never_a_limit():
+    """ADR-0051 dec 7, ADR-0052 dec 3: the edge's processor is a weight; a limit throttles its bursts."""
     edge = yaml.safe_load((ROOT / "docker-compose.yml").read_text())["services"]["ingestion-edge"]
-    assert edge["cpus"] == "${INGESTION_EDGE_CPUS:?run scripts/host-memory.py}"
+    assert edge["cpu_shares"] == "${INGESTION_EDGE_CPU_SHARES:?run scripts/host-memory.py}"
+    assert not {"cpus", "cpu_quota", "cpu_period"} & set(edge)
+
+
+def test_the_edge_keeps_a_connection_for_the_derived_time():
+    assert re.search(r"^\s*keepalive_timeout\s+\$\{INGESTION_EDGE_KEEPALIVE\};", MAIN, re.M)
+
+
+def test_the_retry_interval_is_the_models():
+    """The keepalive is derived from the interval a refusal names; both read one value."""
+    import tomllib
+    model = tomllib.loads((ROOT / "deploy" / "performance-model.toml").read_text())
+    admission = (ROOT / "services" / "ingestion_service" / "admission.py").read_text()
+    m = re.search(r"^RETRY_AFTER_SECONDS\s*=\s*(\d+)", admission, re.M)
+    assert m and int(m.group(1)) == model["ingest"]["retry_after_s"]
+
+
+def test_the_spark_shares_are_the_models():
+    import tomllib
+    model = tomllib.loads((ROOT / "deploy" / "performance-model.toml").read_text())
+    compose = (ROOT / "docker-compose.yml").read_text()
+    shares = set(re.findall(r"cpu_shares: \$\{SPARK_CPU_SHARES:-(\d+)\}", compose))
+    assert shares == {str(model["parts"]["stream-engines"]["cpu_shares"])}

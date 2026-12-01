@@ -37,6 +37,7 @@ before it runs out (ingress-nginx ConfigMap):
   max-worker-connections:         {{ mul (int $adm.INGESTION_EDGE_WORKER_CONNECTIONS) $pods }}
   max-worker-open-files:          {{ mul (int $adm.INGESTION_EDGE_OPEN_FILES) $pods }}
   upstream-keepalive-connections: {{ mul (int $adm.INGESTION_EDGE_UPSTREAM_KEEPALIVE) $pods }}
+  keep-alive:                     {{ div (add (int (trimSuffix "ms" $adm.INGESTION_EDGE_KEEPALIVE)) 999) 1000 }}
 {{- end }}
 
 BEFORE PRODUCTION:

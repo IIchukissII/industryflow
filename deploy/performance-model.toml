@@ -3,7 +3,9 @@
 # to 900 readings/s, 1 to 3 ingestion processes, 2 to 4 processors as cpusets), sweep 7 (2026-12-01: rates 300
 # to 750, 1 and 2 ingestion processes, 0 to 2 processors taken by busy loops, the ingestion service's memory
 # 60 to 98 MiB), every container's cgroup each 2 s, the ingestion service's own request times, the detector's
-# lag each 5 s; the admission runs of 2026-12-01 (bounds 25 to 250 in flight, 1050 readings/s offered).
+# lag each 5 s; the admission runs of 2026-12-01 (bounds 25 to 250 in flight, 1050 readings/s offered);
+# sweep 8 (2026-12-01: the edge at 0.25 to 4 processors, clients keeping their connections or opening one per
+# reading, 150 to 750 readings/s; the edge's memory and connections each second).
 # Processor and contention from sweep 7, checked on sweep 6; latency and the detector's wait fitted on two of
 # the three processor counts and checked on the third, each way.
 # Each part's memory at the reference rate is the resource budget's (deploy/host-memory.toml, ADR-0050);
@@ -17,15 +19,19 @@
 # [contention] burst: the share of the busy processor time that competes at once (the host as c servers,
 #              M/M/c waiting at that share).
 # [latency]    the ingest path's latency at the device, mean and p95: a base, and per stage (each process,
-#              the stream's acknowledgement) the milliseconds its x / (1 - x) waiting costs; tail, the p95
+#              the stream's acknowledgement) the milliseconds its x / (1 - x) waiting costs; the edge's, its
+#              workers' M/M/c waiting (sweep 8, 300 and 450 new connections/s on 4 processors); tail, the p95
 #              over the mean of a backlog's time while the path holds its bound (2.6 to 2.9 at bounds 25 to
 #              100); refusal_ms, the median time a refusal takes at the device (47 to 58 ms).
 # [memory]     headroom over a part's peak state; swap_slowdown, the share of its time a part waits per
 #              share of its working memory in swap (0.01 waited with 0.44 in swap).
-# [ingest]     which parts are the ingest path, its edge and the stream it writes to; idle_connections, the
-#              devices' connections held open between readings (an input of the deployment's fleet; 0:
-#              none counted).
-# [checked]    the resources and rates the model was checked over (dec 6).
+# [ingest]     which parts are the ingest path, its edge and the stream it writes to; retry_after_s, the
+#              interval a refusal tells the device to wait; reading_interval_s, the fleet's: the time between
+#              two readings of one device (one connection), a deployment's input (FLEET_READING_INTERVAL_SECONDS);
+#              here the reference fleet's, 300 connections at 450 readings/s.
+# [checked]    the resources and rates the model was checked over (dec 6); new_connections_max, the new
+#              connections per second the edge was checked at (sweep 8: 300 carried on 1 and 4 processors,
+#              450 failed on 4).
 # [parts.<p>]  services: the budget's services the part is. rest, work: essential processor time at rest
 #              and per reading, in processors of the reference host; rest_per_process: each process beyond
 #              the first; rest_per_ingest_process: each ingest process it serves; over: the share of the
@@ -39,8 +45,12 @@
 #              the stream. memory_per_rate_kib, memory_per_item_kib, memory_per_connection_kib: what one
 #              reading/s, one reading in flight or queued (the ingestion service: 13 MiB more at 100 in
 #              flight than at 25) and one connection add; memory_hot_share: the
-#              share of it the part touches. descriptors_own: the descriptors one edge worker holds of its
-#              own (listening sockets, logs).
+#              share of it the part touches (an edge connection: 39 to 41 KiB held idle, whatever its TLS
+#              buffer); memory_per_slot_kib: one connection slot an edge worker
+#              allocates at its start. descriptors_own: the descriptors one edge worker holds of its own
+#              (listening sockets, logs, pipes: 14 to 15). work_connection: per new connection, the edge's
+#              handshake (sweep 8: 3.0 ms per reading with a connection each, 0.31 ms kept alive).
+#              cpu_shares: each service's processor share (a container's default 1024).
 
 [reference]
 work_per_processor = 104000
@@ -63,6 +73,8 @@ mean_ack_ms = 16.1
 p95_base_ms = 0.0
 p95_process_ms = 25.4
 p95_ack_ms = 52.3
+mean_edge_ms = 2550
+p95_edge_ms = 5400
 tail = 2.9
 refusal_ms = 50
 measured = 2026-12-01
@@ -76,12 +88,14 @@ measured = 2026-12-01
 part = "ingestion-service"
 edge = "ingestion-edge"
 stream = "kafka"
-idle_connections = 0
+retry_after_s = 1
+reading_interval_s = 0.67
 
 [checked]
 processors_min = 2
 processors_max = 4
 rate_max = 1050
+new_connections_max = 450
 measured = 2026-12-01
 
 [parts.ingestion-edge]
@@ -89,11 +103,13 @@ services = ["ingestion-edge"]
 path = "edge"
 rest = 0.0
 work = 0.00034
+work_connection = 0.0022
 over = 0.009
 stall_base = 0.76
 stall_scale = 2.6
-memory_per_connection_kib = 28
-descriptors_own = 0
+memory_per_connection_kib = 40
+memory_per_slot_kib = 0.16
+descriptors_own = 15
 measured = 2026-12-01
 
 [parts.ingestion-service]
@@ -124,6 +140,7 @@ measured = 2026-12-01
 
 [parts.stream-engines]
 services = ["spark-streaming", "spark-aggregations"]
+cpu_shares = 256
 rest = 0.25
 work = 0.00027
 over = 1.0
