@@ -176,6 +176,7 @@ def _config(names, tmp_path, **over):
         KAFKA_BOOTSTRAP_SERVERS=BOOTSTRAP, KAFKA_TOPIC_SENSOR_DATA=names.topic, KAFKA_GROUP_ID=names.group,
         KAFKA_TOPIC_DLQ=names.dlq, KAFKA_MAX_RETRIES=2, KAFKA_RETRY_BACKOFF_SECONDS=0.05,
         KAFKA_MAX_BACKOFF_SECONDS=0.2, HEARTBEAT_FILE=str(tmp_path / "heartbeat"),
+        HEARTBEAT_MAX_AGE_SECONDS=120.0,
     )
     config.update(over)
     return SimpleNamespace(**config)
@@ -273,6 +274,7 @@ def test_an_infrastructure_failure_rewinds_and_the_reading_is_processed_not_dead
         await _run_until_committed(_config(names, tmp_path), engine, 3)
         counts = collections.Counter(engine.seen)
         assert counts[2] == 2, engine.seen        # failed once, then redelivered from the broker
+        assert counts[1] == 1, engine.seen        # handled before the failure: committed, not redelivered
         assert set(counts) == {1, 2, 3} and engine.seen[-1] == 3, engine.seen
         assert await _records(names.dlq) == []
 

@@ -127,6 +127,7 @@ def _consumer(batches, engine, tmp_path, **cfg):
     config = SimpleNamespace(
         KAFKA_MAX_RETRIES=3, KAFKA_RETRY_BACKOFF_SECONDS=1.0, KAFKA_MAX_BACKOFF_SECONDS=30.0,
         KAFKA_TOPIC_DLQ="sensor-data-raw.dlq", HEARTBEAT_FILE=str(tmp_path / "heartbeat"),
+        HEARTBEAT_MAX_AGE_SECONDS=120.0,
     )
     for k, v in cfg.items():
         setattr(config, k, v)
@@ -305,6 +306,34 @@ def test_the_consumer_tells_the_broker_the_poll_interval_its_batches_are_bounded
     interval_ms = built["Consumer"]["max_poll_interval_ms"]
     assert interval_ms == kafka_consumer.MAX_POLL_INTERVAL_SECONDS * 1000
     assert kafka_consumer.BATCH_SECONDS * 1000 <= interval_ms / 2
+
+
+def test_a_handling_past_message_seconds_is_an_infrastructure_failure_rewound_not_dead_lettered(tmp_path, monkeypatch):
+    monkeypatch.setattr(kafka_consumer, "MESSAGE_SECONDS", 0.01)
+    real_sleep = asyncio.sleep
+
+    class Hangs(ScriptedEngine):
+        async def evaluate(self, sensor_data, company_id):
+            if not self.seen:
+                self.seen.append("hung")
+                await real_sleep(1)
+            self.seen.append(sensor_data)
+            return []
+
+    engine = Hangs()
+    rec = _record(5, _reading())
+    c = _consumer([[rec], [rec]], engine, tmp_path, KAFKA_RETRY_BACKOFF_SECONDS=0.0)
+    c.consumer.committed_offset = 5
+    _run(c)
+    assert c.producer.sent == []                 # never dead-lettered
+    assert c.consumer.seeks == [5]               # rewound
+    assert c.consumer.commits == [{TP: 6}]       # handled when it answers in time
+
+
+@pytest.mark.parametrize("cfg", [dict(KAFKA_MAX_RETRIES=5), dict(HEARTBEAT_MAX_AGE_SECONDS=60.0)])
+def test_settings_that_let_one_message_outlast_the_batch_or_the_heartbeat_refuse_to_start(tmp_path, cfg):
+    with pytest.raises(ValueError, match="one message may take"):
+        _consumer([], ScriptedEngine(), tmp_path, **cfg)
 
 
 def test_each_handled_message_touches_the_heartbeat(tmp_path, sleeps, monkeypatch):

@@ -39,7 +39,7 @@ async def main(bootstrap, topic, group, log_path, hang_seq, dlq):
     config = SimpleNamespace(
         KAFKA_BOOTSTRAP_SERVERS=bootstrap, KAFKA_TOPIC_SENSOR_DATA=topic, KAFKA_GROUP_ID=group,
         KAFKA_TOPIC_DLQ=dlq, KAFKA_MAX_RETRIES=1, KAFKA_RETRY_BACKOFF_SECONDS=0.05,
-        KAFKA_MAX_BACKOFF_SECONDS=0.2, HEARTBEAT_FILE=f"{log_path}.heartbeat",
+        KAFKA_MAX_BACKOFF_SECONDS=0.2, HEARTBEAT_FILE=f"{log_path}.heartbeat", HEARTBEAT_MAX_AGE_SECONDS=120.0,
     )
     consumer = AlertKafkaConsumer(config, HangingEngine(log_path, hang_seq))
     await consumer.start()

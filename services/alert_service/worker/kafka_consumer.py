@@ -32,10 +32,20 @@ logger = logging.getLogger(__name__)
 # Outcomes of handling one message.
 # The broker drops a member that does not poll within this interval and gives its partitions to
 # another, so the commit of a batch handled past it is lost. A batch stops taking messages after half
-# of it: the other half holds one message's longest handling (its retries, each bounded by its calls'
-# timeouts, and their backoff), however large the fetch.
+# of it; the other half holds the one message still being handled, which MESSAGE_SECONDS bounds.
 MAX_POLL_INTERVAL_SECONDS = 300
 BATCH_SECONDS = MAX_POLL_INTERVAL_SECONDS / 2
+# One handling of one message at most: its database, snapshot and inference calls together. Past it
+# the handling is cancelled as a dependency too slow to answer, an infrastructure failure: rewound
+# and retried with backoff, never dead-lettered (ADR-0005 dec 3).
+MESSAGE_SECONDS = 30.0
+
+
+def message_seconds_at_most(config) -> float:
+    """The longest one message takes: every attempt at MESSAGE_SECONDS and the backoff between them."""
+    retries = max(1, config.KAFKA_MAX_RETRIES)
+    return retries * MESSAGE_SECONDS + config.KAFKA_RETRY_BACKOFF_SECONDS * sum(range(1, retries))
+
 
 HANDLED = "handled"          # processed, or dead-lettered: its offset may be committed
 RETRY_BATCH = "retry_batch"  # not handled: rewind to the last commit and try again later
@@ -108,6 +118,14 @@ class AlertKafkaConsumer:
         self._max_backoff = config.KAFKA_MAX_BACKOFF_SECONDS
         self._dlq_topic = config.KAFKA_TOPIC_DLQ
         self._heartbeat_file = config.HEARTBEAT_FILE
+        # One message is handled within the time the batch leaves and the heartbeat allows, or the
+        # worker would be dropped by the broker or restarted while it progresses.
+        longest = message_seconds_at_most(config)
+        if longest > min(BATCH_SECONDS, config.HEARTBEAT_MAX_AGE_SECONDS):
+            raise ValueError(
+                f"one message may take {longest:.0f} s (KAFKA_MAX_RETRIES x {MESSAGE_SECONDS:.0f} s and "
+                f"KAFKA_RETRY_BACKOFF_SECONDS between): more than the batch's {BATCH_SECONDS:.0f} s or "
+                f"HEARTBEAT_MAX_AGE_SECONDS {config.HEARTBEAT_MAX_AGE_SECONDS:.0f}")
         # Consecutive batches that could not be handled; drives the exponential backoff.
         self._failed_batches = 0
         # Serialises replacing a broken producer (send) between the dead-letter and status senders.
@@ -202,10 +220,14 @@ class AlertKafkaConsumer:
                     # Polled again within the broker's interval: what this batch handled is
                     # committed and each partition fetched anew from its first message not
                     # handled, without a backoff.
+                    if offsets and not await self._commit(offsets):
+                        return False
+                    assigned = self.consumer.assignment()
                     for part, msgs in data.items():
                         key = TopicPartition(part.topic, part.partition)
-                        self.consumer.seek(key, offsets.get(key, msgs[0].offset))
-                    return await self._commit(offsets) if offsets else True
+                        if key in assigned:
+                            self.consumer.seek(key, offsets.get(key, msgs[0].offset))
+                    return True
                 if await self._handle_message(message) != HANDLED:
                     if offsets:
                         await self._commit(offsets)
@@ -258,7 +280,7 @@ class AlertKafkaConsumer:
         last_error = None
         for attempt in range(1, self._max_retries + 1):
             try:
-                await self._process_message(sensor_data)
+                await asyncio.wait_for(self._process_message(sensor_data), MESSAGE_SECONDS)
                 return HANDLED
             except MessageValidationError as e:
                 return await self._dead_letter(message, reason=str(e))
