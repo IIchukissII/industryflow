@@ -21,8 +21,10 @@ from aiokafka import AIOKafkaProducer, TopicPartition
 from aiokafka.errors import CommitFailedError, KafkaError, OutOfOrderSequenceNumber
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "worker"))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import kafka_consumer  # noqa: E402
+from worker_config import worker_config  # noqa: E402
 from errors import MessageValidationError, RulesUnavailable, is_infrastructure_error  # noqa: E402
 from kafka_consumer import AlertKafkaConsumer  # noqa: E402
 from industryflow_contracts import tenant_status  # noqa: E402
@@ -124,13 +126,10 @@ def sleeps(monkeypatch):
 
 
 def _consumer(batches, engine, tmp_path, **cfg):
-    config = SimpleNamespace(
-        KAFKA_MAX_RETRIES=3, KAFKA_RETRY_BACKOFF_SECONDS=1.0, KAFKA_MAX_BACKOFF_SECONDS=30.0,
-        KAFKA_TOPIC_DLQ="sensor-data-raw.dlq", HEARTBEAT_FILE=str(tmp_path / "heartbeat"),
-        HEARTBEAT_MAX_AGE_SECONDS=120.0,
-    )
-    for k, v in cfg.items():
-        setattr(config, k, v)
+    config = worker_config(**{
+        "KAFKA_MAX_RETRIES": 3, "KAFKA_RETRY_BACKOFF_SECONDS": 1.0, "KAFKA_MAX_BACKOFF_SECONDS": 30.0,
+        "KAFKA_TOPIC_DLQ": "sensor-data-raw.dlq", "HEARTBEAT_FILE": str(tmp_path / "heartbeat"),
+        "HEARTBEAT_MAX_AGE_SECONDS": 120.0, **cfg})
     c = AlertKafkaConsumer(config, engine)
     c.consumer = FakeConsumer(batches, c)
     c.producer = FakeProducer()

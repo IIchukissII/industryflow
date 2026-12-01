@@ -28,7 +28,6 @@ import sys
 import time
 import uuid
 from contextlib import asynccontextmanager
-from types import SimpleNamespace
 from urllib.parse import quote
 
 import pytest
@@ -41,12 +40,14 @@ from real_kafka import (  # noqa: F401 - topics_deleted is an autouse fixture
 
 # The alert worker's modules, after ingestion's own on the path: ingestion's config and main win.
 sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "alert_service", "worker"))
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "alert_service", "tests"))
 
 import config  # noqa: E402
 import main  # noqa: E402
 import tenant_status  # noqa: E402
 import tenant_status_publisher  # noqa: E402
 from kafka_consumer import AlertKafkaConsumer  # noqa: E402
+from worker_config import worker_config  # noqa: E402
 
 pytestmark = pytest.mark.integration
 
@@ -99,7 +100,7 @@ def topic(monkeypatch):
 
 def _worker_config(tmp_path):
     sensors = unique_topic("if-alert-unused")
-    return SimpleNamespace(
+    return worker_config(
         KAFKA_BOOTSTRAP_SERVERS=BOOTSTRAP, KAFKA_TOPIC_SENSOR_DATA=sensors, KAFKA_GROUP_ID=f"{sensors}-group",
         KAFKA_TOPIC_DLQ=unique_topic("if-alert-unused-dlq"), KAFKA_MAX_RETRIES=1, KAFKA_RETRY_BACKOFF_SECONDS=0.05,
         KAFKA_MAX_BACKOFF_SECONDS=0.2, HEARTBEAT_FILE=str(tmp_path / "heartbeat"),

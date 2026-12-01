@@ -38,8 +38,10 @@ from aiokafka.errors import KafkaError
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "worker"))
+sys.path.insert(0, HERE)
 
 from kafka_consumer import DEAD_LETTER_CONSUMER, AlertKafkaConsumer  # noqa: E402
+from worker_config import worker_config  # noqa: E402
 
 pytestmark = pytest.mark.integration
 
@@ -176,10 +178,9 @@ def _config(names, tmp_path, **over):
         KAFKA_BOOTSTRAP_SERVERS=BOOTSTRAP, KAFKA_TOPIC_SENSOR_DATA=names.topic, KAFKA_GROUP_ID=names.group,
         KAFKA_TOPIC_DLQ=names.dlq, KAFKA_MAX_RETRIES=2, KAFKA_RETRY_BACKOFF_SECONDS=0.05,
         KAFKA_MAX_BACKOFF_SECONDS=0.2, HEARTBEAT_FILE=str(tmp_path / "heartbeat"),
-        HEARTBEAT_MAX_AGE_SECONDS=120.0,
     )
     config.update(over)
-    return SimpleNamespace(**config)
+    return worker_config(**config)
 
 
 class Engine:
