@@ -152,10 +152,12 @@ class AlertKafkaConsumer:
         """
         Main consumption loop with at-least-once semantics (ADR-0005).
 
-        Each getmany batch is processed in full and only then committed. If any message
-        cannot be handled (processed, or dead-lettered), the batch is not committed and the
-        consumer is rewound to the last committed offsets, so unhandled messages are
-        re-delivered rather than silently skipped.
+        Each poll takes what one fetch returns, so one commit covers it: a commit is a round trip
+        to the broker, and a batch of a fixed few records made that round trip the bound of the
+        readings rate the worker keeps up with. The batch is committed once it is handled in
+        full. If a message cannot be handled (processed, or dead-lettered), the messages handled
+        before it are committed and the consumer is rewound past them, so only unhandled messages
+        are re-delivered, never silently skipped, whatever the batch's size.
 
         A commit lost to a rebalance rewinds the same way and carries on. Any other error from
         Kafka propagates: the loop ends, main exits non-zero and the container is restarted,
@@ -165,7 +167,7 @@ class AlertKafkaConsumer:
 
         while self.running:
             self._beat()
-            data = await self.consumer.getmany(timeout_ms=1000, max_records=10)
+            data = await self.consumer.getmany(timeout_ms=1000)
 
             if not data:
                 continue
@@ -179,15 +181,26 @@ class AlertKafkaConsumer:
                 await self._rewind_and_back_off()
 
     async def _handle_batch(self, data) -> bool:
-        """Handle and commit one batch. False when it must be redelivered."""
+        """Handle and commit one batch. False when its rest must be redelivered: the messages handled
+        before an unhandled one are committed first, so the rewind re-delivers from that one."""
         offsets = {}
         for tp, messages in data.items():
             for message in messages:
                 if await self._handle_message(message) != HANDLED:
+                    if offsets:
+                        await self._commit(offsets)
                     return False
                 offsets[TopicPartition(tp.topic, tp.partition)] = message.offset + 1
+                # Liveness is progress: a batch of many messages, each retried with backoff, may
+                # outlast the heartbeat's age while every message is being handled.
+                self._beat()
 
-        # Advance committed offsets only after the whole batch is handled.
+        # Advance committed offsets only past handled messages.
+        return await self._commit(offsets)
+
+    async def _commit(self, offsets) -> bool:
+        """Commit the handled offsets. False when the commit was lost to the group moving; the
+        messages after the last commit are then redelivered."""
         try:
             await self.consumer.commit(offsets)
         except Exception as e:

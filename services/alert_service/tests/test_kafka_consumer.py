@@ -52,8 +52,10 @@ class FakeConsumer:
         self.commit_errors = []
         self.committed_offset = None
         self.seeks = []
+        self.polls = []
 
     async def getmany(self, timeout_ms=None, max_records=None):
+        self.polls.append(max_records)
         if not self.batches:
             self.owner.running = False
             return {}
@@ -239,6 +241,45 @@ def test_infrastructure_backoff_doubles_and_is_capped(tmp_path, sleeps):
     _run(c)
     assert sleeps == [1.0, 2.0, 4.0, 8.0, 10.0, 10.0, 10.0]
     assert c.consumer.commits == [{TP: 1}]
+
+
+def test_a_failure_inside_a_batch_commits_what_was_handled_and_redelivers_from_the_failure(tmp_path, sleeps):
+    """A batch is what one fetch returns, so it may be large: the messages handled before an
+    unhandled one are committed, and only that one and those after it come again."""
+    engine = ScriptedEngine()
+    batch = [_record(10 + i, _reading(value=float(i))) for i in range(5)]
+    c = _consumer([batch, batch[2:]], engine, tmp_path)
+    original = engine.evaluate
+
+    async def outage_at_the_third(sensor_data, company_id):
+        if sensor_data["value"] == 2.0 and not getattr(engine, "failed", False):
+            engine.failed = True
+            raise ConnectionRefusedError("db down")
+        return await original(sensor_data, company_id)
+
+    engine.evaluate = outage_at_the_third
+    _run(c)
+    assert c.consumer.commits == [{TP: 12}, {TP: 15}]   # the handled prefix, then the rest
+    assert c.consumer.seeks == [12]                      # rewound to the unhandled message
+    assert [r["value"] for r in engine.seen] == [0.0, 1.0, 2.0, 3.0, 4.0]   # each processed once
+
+
+def test_a_poll_takes_the_whole_fetch(tmp_path, sleeps):
+    """A fixed few records per poll made the commit's round trip bound the rate the worker keeps up
+    with (about 700 readings/s at 10): the fetch's own size bounds the batch."""
+    c = _consumer([[_record(0, _reading())]], ScriptedEngine(), tmp_path)
+    _run(c)
+    assert c.consumer.polls and all(cap is None for cap in c.consumer.polls)
+
+
+def test_each_handled_message_touches_the_heartbeat(tmp_path, sleeps, monkeypatch):
+    """A long batch whose messages are retried with backoff keeps the heartbeat fresh while it
+    progresses."""
+    c = _consumer([[_record(i, _reading()) for i in range(4)]], ScriptedEngine(), tmp_path)
+    beats = []
+    monkeypatch.setattr(c, "_beat", lambda: beats.append(1))
+    _run(c)
+    assert len(beats) >= 4 + len(c.consumer.polls)
 
 
 def test_dead_letter_failure_does_not_advance_the_offset(tmp_path, sleeps):
