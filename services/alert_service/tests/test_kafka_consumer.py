@@ -21,8 +21,10 @@ from aiokafka import AIOKafkaProducer, TopicPartition
 from aiokafka.errors import CommitFailedError, KafkaError, OutOfOrderSequenceNumber
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "worker"))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import kafka_consumer  # noqa: E402
+from worker_config import worker_config  # noqa: E402
 from errors import MessageValidationError, RulesUnavailable, is_infrastructure_error  # noqa: E402
 from kafka_consumer import AlertKafkaConsumer  # noqa: E402
 from industryflow_contracts import tenant_status  # noqa: E402
@@ -52,8 +54,10 @@ class FakeConsumer:
         self.commit_errors = []
         self.committed_offset = None
         self.seeks = []
+        self.polls = []
 
     async def getmany(self, timeout_ms=None, max_records=None):
+        self.polls.append(max_records)
         if not self.batches:
             self.owner.running = False
             return {}
@@ -122,12 +126,10 @@ def sleeps(monkeypatch):
 
 
 def _consumer(batches, engine, tmp_path, **cfg):
-    config = SimpleNamespace(
-        KAFKA_MAX_RETRIES=3, KAFKA_RETRY_BACKOFF_SECONDS=1.0, KAFKA_MAX_BACKOFF_SECONDS=30.0,
-        KAFKA_TOPIC_DLQ="sensor-data-raw.dlq", HEARTBEAT_FILE=str(tmp_path / "heartbeat"),
-    )
-    for k, v in cfg.items():
-        setattr(config, k, v)
+    config = worker_config(**{
+        "KAFKA_MAX_RETRIES": 3, "KAFKA_RETRY_BACKOFF_SECONDS": 1.0, "KAFKA_MAX_BACKOFF_SECONDS": 30.0,
+        "KAFKA_TOPIC_DLQ": "sensor-data-raw.dlq", "HEARTBEAT_FILE": str(tmp_path / "heartbeat"),
+        "HEARTBEAT_MAX_AGE_SECONDS": 120.0, **cfg})
     c = AlertKafkaConsumer(config, engine)
     c.consumer = FakeConsumer(batches, c)
     c.producer = FakeProducer()
@@ -239,6 +241,108 @@ def test_infrastructure_backoff_doubles_and_is_capped(tmp_path, sleeps):
     _run(c)
     assert sleeps == [1.0, 2.0, 4.0, 8.0, 10.0, 10.0, 10.0]
     assert c.consumer.commits == [{TP: 1}]
+
+
+def test_a_failure_inside_a_batch_commits_what_was_handled_and_redelivers_from_the_failure(tmp_path, sleeps):
+    """A batch is what one fetch returns, so it may be large: the messages handled before an
+    unhandled one are committed, and only that one and those after it come again."""
+    engine = ScriptedEngine()
+    batch = [_record(10 + i, _reading(value=float(i))) for i in range(5)]
+    c = _consumer([batch, batch[2:]], engine, tmp_path)
+    original = engine.evaluate
+
+    async def outage_at_the_third(sensor_data, company_id):
+        if sensor_data["value"] == 2.0 and not getattr(engine, "failed", False):
+            engine.failed = True
+            raise ConnectionRefusedError("db down")
+        return await original(sensor_data, company_id)
+
+    engine.evaluate = outage_at_the_third
+    _run(c)
+    assert c.consumer.commits == [{TP: 12}, {TP: 15}]   # the handled prefix, then the rest
+    assert c.consumer.seeks == [12]                      # rewound to the unhandled message
+    assert [r["value"] for r in engine.seen] == [0.0, 1.0, 2.0, 3.0, 4.0]   # each processed once
+
+
+def test_a_poll_takes_the_whole_fetch(tmp_path, sleeps):
+    """A fixed few records per poll made the commit's round trip bound the rate the worker keeps up
+    with (about 700 readings/s at 10): the fetch's own size bounds the batch."""
+    c = _consumer([[_record(0, _reading())]], ScriptedEngine(), tmp_path)
+    _run(c)
+    assert c.consumer.polls and all(cap is None for cap in c.consumer.polls)
+
+
+def test_a_batch_that_runs_past_half_the_poll_interval_commits_and_polls_again(tmp_path, sleeps):
+    """However large the fetch, the worker polls within the broker's interval: once a batch has run
+    BATCH_SECONDS, what it handled is committed and the rest is fetched again, without a backoff."""
+    engine = ScriptedEngine()
+    batch = [_record(20 + i, _reading(value=float(i))) for i in range(4)]
+    c = _consumer([batch, batch[2:]], engine, tmp_path)
+    times = iter([0.0, 0.0, 0.0, kafka_consumer.BATCH_SECONDS + 1])
+    c._clock = lambda: next(times, kafka_consumer.BATCH_SECONDS + 1)
+    _run(c)
+    assert c.consumer.commits == [{TP: 22}, {TP: 24}]
+    assert c.consumer.seeks == [22]
+    assert sleeps == []
+    assert [r["value"] for r in engine.seen] == [0.0, 1.0, 2.0, 3.0]
+
+
+def test_the_consumer_tells_the_broker_the_poll_interval_its_batches_are_bounded_by(tmp_path, monkeypatch):
+    built = {}
+
+    class Client:
+        def __init__(self, *args, **kwargs):
+            built.setdefault(type(self).__name__, kwargs)
+
+        async def start(self):
+            pass
+
+    monkeypatch.setattr(kafka_consumer, "AIOKafkaConsumer", type("Consumer", (Client,), {}))
+    monkeypatch.setattr(kafka_consumer, "AIOKafkaProducer", type("Producer", (Client,), {}))
+    c = _consumer([], ScriptedEngine(), tmp_path, KAFKA_TOPIC_SENSOR_DATA="sensor-data-raw",
+                  KAFKA_BOOTSTRAP_SERVERS="kafka:9092", KAFKA_GROUP_ID="alert-detector")
+    asyncio.run(c.start())
+    interval_ms = built["Consumer"]["max_poll_interval_ms"]
+    assert interval_ms == kafka_consumer.MAX_POLL_INTERVAL_SECONDS * 1000
+    assert kafka_consumer.BATCH_SECONDS * 1000 <= interval_ms / 2
+
+
+def test_a_handling_past_message_seconds_is_an_infrastructure_failure_rewound_not_dead_lettered(tmp_path, monkeypatch):
+    monkeypatch.setattr(kafka_consumer, "MESSAGE_SECONDS", 0.01)
+    real_sleep = asyncio.sleep
+
+    class Hangs(ScriptedEngine):
+        async def evaluate(self, sensor_data, company_id):
+            if not self.seen:
+                self.seen.append("hung")
+                await real_sleep(1)
+            self.seen.append(sensor_data)
+            return []
+
+    engine = Hangs()
+    rec = _record(5, _reading())
+    c = _consumer([[rec], [rec]], engine, tmp_path, KAFKA_RETRY_BACKOFF_SECONDS=0.0)
+    c.consumer.committed_offset = 5
+    _run(c)
+    assert c.producer.sent == []                 # never dead-lettered
+    assert c.consumer.seeks == [5]               # rewound
+    assert c.consumer.commits == [{TP: 6}]       # handled when it answers in time
+
+
+@pytest.mark.parametrize("cfg", [dict(KAFKA_MAX_RETRIES=5), dict(HEARTBEAT_MAX_AGE_SECONDS=60.0)])
+def test_settings_that_let_one_message_outlast_the_batch_or_the_heartbeat_refuse_to_start(tmp_path, cfg):
+    with pytest.raises(ValueError, match="one message may take"):
+        _consumer([], ScriptedEngine(), tmp_path, **cfg)
+
+
+def test_each_handled_message_touches_the_heartbeat(tmp_path, sleeps, monkeypatch):
+    """A long batch whose messages are retried with backoff keeps the heartbeat fresh while it
+    progresses."""
+    c = _consumer([[_record(i, _reading()) for i in range(4)]], ScriptedEngine(), tmp_path)
+    beats = []
+    monkeypatch.setattr(c, "_beat", lambda: beats.append(1))
+    _run(c)
+    assert len(beats) >= 4 + len(c.consumer.polls)
 
 
 def test_dead_letter_failure_does_not_advance_the_offset(tmp_path, sleeps):

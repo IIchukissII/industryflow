@@ -67,8 +67,9 @@ class AlertServiceConfig:
     # reporting cannot be scored as if its last value were current.
     FEATURE_MAX_AGE_SECONDS = float(os.getenv('FEATURE_MAX_AGE_SECONDS', '300'))
 
-    # Liveness: the consumer loop touches this file on every poll; healthcheck.py fails once it is
-    # older than HEARTBEAT_MAX_AGE_SECONDS (well above the longest backoff).
+    # Liveness: the consumer loop touches this file on every poll and every handled message;
+    # healthcheck.py fails once it is older than HEARTBEAT_MAX_AGE_SECONDS (well above the longest
+    # backoff).
     HEARTBEAT_FILE = os.getenv('HEARTBEAT_FILE', '/tmp/alert-worker-heartbeat')
     HEARTBEAT_MAX_AGE_SECONDS = float(os.getenv('HEARTBEAT_MAX_AGE_SECONDS', '120'))
 

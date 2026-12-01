@@ -38,8 +38,10 @@ from aiokafka.errors import KafkaError
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "worker"))
+sys.path.insert(0, HERE)
 
 from kafka_consumer import DEAD_LETTER_CONSUMER, AlertKafkaConsumer  # noqa: E402
+from worker_config import worker_config  # noqa: E402
 
 pytestmark = pytest.mark.integration
 
@@ -178,7 +180,7 @@ def _config(names, tmp_path, **over):
         KAFKA_MAX_BACKOFF_SECONDS=0.2, HEARTBEAT_FILE=str(tmp_path / "heartbeat"),
     )
     config.update(over)
-    return SimpleNamespace(**config)
+    return worker_config(**config)
 
 
 class Engine:
@@ -273,6 +275,7 @@ def test_an_infrastructure_failure_rewinds_and_the_reading_is_processed_not_dead
         await _run_until_committed(_config(names, tmp_path), engine, 3)
         counts = collections.Counter(engine.seen)
         assert counts[2] == 2, engine.seen        # failed once, then redelivered from the broker
+        assert counts[1] == 1, engine.seen        # handled before the failure: committed, not redelivered
         assert set(counts) == {1, 2, 3} and engine.seen[-1] == 3, engine.seen
         assert await _records(names.dlq) == []
 

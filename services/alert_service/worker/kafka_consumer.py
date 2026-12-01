@@ -10,6 +10,7 @@ import asyncio
 import json
 import logging
 import os
+import time
 from typing import Optional
 from aiokafka import AIOKafkaConsumer, AIOKafkaProducer, TopicPartition
 from aiokafka.errors import (
@@ -29,6 +30,23 @@ from errors import MessageValidationError, RulesUnavailable, is_infrastructure_e
 logger = logging.getLogger(__name__)
 
 # Outcomes of handling one message.
+# The broker drops a member that does not poll within this interval and gives its partitions to
+# another, so the commit of a batch handled past it is lost. A batch stops taking messages after half
+# of it; the other half holds the one message still being handled, which MESSAGE_SECONDS bounds.
+MAX_POLL_INTERVAL_SECONDS = 300
+BATCH_SECONDS = MAX_POLL_INTERVAL_SECONDS / 2
+# One handling of one message at most: its database, snapshot and inference calls together. Past it
+# the handling is cancelled as a dependency too slow to answer, an infrastructure failure: rewound
+# and retried with backoff, never dead-lettered (ADR-0005 dec 3).
+MESSAGE_SECONDS = 30.0
+
+
+def message_seconds_at_most(config) -> float:
+    """The longest one message takes: every attempt at MESSAGE_SECONDS and the backoff between them."""
+    retries = max(1, config.KAFKA_MAX_RETRIES)
+    return retries * MESSAGE_SECONDS + config.KAFKA_RETRY_BACKOFF_SECONDS * sum(range(1, retries))
+
+
 HANDLED = "handled"          # processed, or dead-lettered: its offset may be committed
 RETRY_BATCH = "retry_batch"  # not handled: rewind to the last commit and try again later
 
@@ -100,11 +118,20 @@ class AlertKafkaConsumer:
         self._max_backoff = config.KAFKA_MAX_BACKOFF_SECONDS
         self._dlq_topic = config.KAFKA_TOPIC_DLQ
         self._heartbeat_file = config.HEARTBEAT_FILE
+        # One message is handled within the time the batch leaves and the heartbeat allows, or the
+        # worker would be dropped by the broker or restarted while it progresses.
+        longest = message_seconds_at_most(config)
+        if longest > min(BATCH_SECONDS, config.HEARTBEAT_MAX_AGE_SECONDS):
+            raise ValueError(
+                f"one message may take {longest:.0f} s (KAFKA_MAX_RETRIES x {MESSAGE_SECONDS:.0f} s and "
+                f"KAFKA_RETRY_BACKOFF_SECONDS between): more than the batch's {BATCH_SECONDS:.0f} s or "
+                f"HEARTBEAT_MAX_AGE_SECONDS {config.HEARTBEAT_MAX_AGE_SECONDS:.0f}")
         # Consecutive batches that could not be handled; drives the exponential backoff.
         self._failed_batches = 0
         # Serialises replacing a broken producer (send) between the dead-letter and status senders.
         self._producer_lock = asyncio.Lock()
         self.producers_replaced = 0
+        self._clock = time.monotonic
 
     async def start(self):
         """Initialize Kafka consumer and producer"""
@@ -120,7 +147,8 @@ class AlertKafkaConsumer:
             bootstrap_servers=self.config.KAFKA_BOOTSTRAP_SERVERS,
             group_id=self.config.KAFKA_GROUP_ID,
             auto_offset_reset='earliest',
-            enable_auto_commit=False
+            enable_auto_commit=False,
+            max_poll_interval_ms=MAX_POLL_INTERVAL_SECONDS * 1000,
         )
 
         # Producer for the dead-letter topic and the tenant-status stream. acks='all' + idempotence
@@ -152,10 +180,13 @@ class AlertKafkaConsumer:
         """
         Main consumption loop with at-least-once semantics (ADR-0005).
 
-        Each getmany batch is processed in full and only then committed. If any message
-        cannot be handled (processed, or dead-lettered), the batch is not committed and the
-        consumer is rewound to the last committed offsets, so unhandled messages are
-        re-delivered rather than silently skipped.
+        Each poll takes what one fetch returns, so one commit covers it: a commit is a round trip
+        to the broker, and a batch of a fixed few records made that round trip the bound of the
+        readings rate the worker keeps up with. The batch is committed once it is handled in
+        full, or once it has run BATCH_SECONDS, when the messages it has not reached are fetched
+        again by the next poll. If a message cannot be handled (processed, or dead-lettered), the
+        messages handled before it are committed and the consumer is rewound past them, so only
+        unhandled messages are re-delivered, never silently skipped, whatever the batch's size.
 
         A commit lost to a rebalance rewinds the same way and carries on. Any other error from
         Kafka propagates: the loop ends, main exits non-zero and the container is restarted,
@@ -165,7 +196,7 @@ class AlertKafkaConsumer:
 
         while self.running:
             self._beat()
-            data = await self.consumer.getmany(timeout_ms=1000, max_records=10)
+            data = await self.consumer.getmany(timeout_ms=1000)
 
             if not data:
                 continue
@@ -179,15 +210,39 @@ class AlertKafkaConsumer:
                 await self._rewind_and_back_off()
 
     async def _handle_batch(self, data) -> bool:
-        """Handle and commit one batch. False when it must be redelivered."""
+        """Handle and commit one batch. False when its rest must be redelivered: the messages handled
+        before an unhandled one are committed first, so the rewind re-delivers from that one."""
         offsets = {}
+        deadline = self._clock() + BATCH_SECONDS
         for tp, messages in data.items():
             for message in messages:
+                if self._clock() > deadline:
+                    # Polled again within the broker's interval: what this batch handled is
+                    # committed and each partition fetched anew from its first message not
+                    # handled, without a backoff.
+                    if offsets and not await self._commit(offsets):
+                        return False
+                    assigned = self.consumer.assignment()
+                    for part, msgs in data.items():
+                        key = TopicPartition(part.topic, part.partition)
+                        if key in assigned:
+                            self.consumer.seek(key, offsets.get(key, msgs[0].offset))
+                    return True
                 if await self._handle_message(message) != HANDLED:
+                    if offsets:
+                        await self._commit(offsets)
                     return False
                 offsets[TopicPartition(tp.topic, tp.partition)] = message.offset + 1
+                # Liveness is progress: a batch of many messages, each retried with backoff, may
+                # outlast the heartbeat's age while every message is being handled.
+                self._beat()
 
-        # Advance committed offsets only after the whole batch is handled.
+        # Advance committed offsets only past handled messages.
+        return await self._commit(offsets)
+
+    async def _commit(self, offsets) -> bool:
+        """Commit the handled offsets. False when the commit was lost to the group moving; the
+        messages after the last commit are then redelivered."""
         try:
             await self.consumer.commit(offsets)
         except Exception as e:
@@ -225,7 +280,7 @@ class AlertKafkaConsumer:
         last_error = None
         for attempt in range(1, self._max_retries + 1):
             try:
-                await self._process_message(sensor_data)
+                await asyncio.wait_for(self._process_message(sensor_data), MESSAGE_SECONDS)
                 return HANDLED
             except MessageValidationError as e:
                 return await self._dead_letter(message, reason=str(e))
