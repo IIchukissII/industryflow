@@ -272,6 +272,41 @@ def test_a_poll_takes_the_whole_fetch(tmp_path, sleeps):
     assert c.consumer.polls and all(cap is None for cap in c.consumer.polls)
 
 
+def test_a_batch_that_runs_past_half_the_poll_interval_commits_and_polls_again(tmp_path, sleeps):
+    """However large the fetch, the worker polls within the broker's interval: once a batch has run
+    BATCH_SECONDS, what it handled is committed and the rest is fetched again, without a backoff."""
+    engine = ScriptedEngine()
+    batch = [_record(20 + i, _reading(value=float(i))) for i in range(4)]
+    c = _consumer([batch, batch[2:]], engine, tmp_path)
+    times = iter([0.0, 0.0, 0.0, kafka_consumer.BATCH_SECONDS + 1])
+    c._clock = lambda: next(times, kafka_consumer.BATCH_SECONDS + 1)
+    _run(c)
+    assert c.consumer.commits == [{TP: 22}, {TP: 24}]
+    assert c.consumer.seeks == [22]
+    assert sleeps == []
+    assert [r["value"] for r in engine.seen] == [0.0, 1.0, 2.0, 3.0]
+
+
+def test_the_consumer_tells_the_broker_the_poll_interval_its_batches_are_bounded_by(tmp_path, monkeypatch):
+    built = {}
+
+    class Client:
+        def __init__(self, *args, **kwargs):
+            built.setdefault(type(self).__name__, kwargs)
+
+        async def start(self):
+            pass
+
+    monkeypatch.setattr(kafka_consumer, "AIOKafkaConsumer", type("Consumer", (Client,), {}))
+    monkeypatch.setattr(kafka_consumer, "AIOKafkaProducer", type("Producer", (Client,), {}))
+    c = _consumer([], ScriptedEngine(), tmp_path, KAFKA_TOPIC_SENSOR_DATA="sensor-data-raw",
+                  KAFKA_BOOTSTRAP_SERVERS="kafka:9092", KAFKA_GROUP_ID="alert-detector")
+    asyncio.run(c.start())
+    interval_ms = built["Consumer"]["max_poll_interval_ms"]
+    assert interval_ms == kafka_consumer.MAX_POLL_INTERVAL_SECONDS * 1000
+    assert kafka_consumer.BATCH_SECONDS * 1000 <= interval_ms / 2
+
+
 def test_each_handled_message_touches_the_heartbeat(tmp_path, sleeps, monkeypatch):
     """A long batch whose messages are retried with backoff keeps the heartbeat fresh while it
     progresses."""

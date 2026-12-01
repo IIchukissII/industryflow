@@ -10,6 +10,7 @@ import asyncio
 import json
 import logging
 import os
+import time
 from typing import Optional
 from aiokafka import AIOKafkaConsumer, AIOKafkaProducer, TopicPartition
 from aiokafka.errors import (
@@ -29,6 +30,13 @@ from errors import MessageValidationError, RulesUnavailable, is_infrastructure_e
 logger = logging.getLogger(__name__)
 
 # Outcomes of handling one message.
+# The broker drops a member that does not poll within this interval and gives its partitions to
+# another, so the commit of a batch handled past it is lost. A batch stops taking messages after half
+# of it: the other half holds one message's longest handling (its retries, each bounded by its calls'
+# timeouts, and their backoff), however large the fetch.
+MAX_POLL_INTERVAL_SECONDS = 300
+BATCH_SECONDS = MAX_POLL_INTERVAL_SECONDS / 2
+
 HANDLED = "handled"          # processed, or dead-lettered: its offset may be committed
 RETRY_BATCH = "retry_batch"  # not handled: rewind to the last commit and try again later
 
@@ -105,6 +113,7 @@ class AlertKafkaConsumer:
         # Serialises replacing a broken producer (send) between the dead-letter and status senders.
         self._producer_lock = asyncio.Lock()
         self.producers_replaced = 0
+        self._clock = time.monotonic
 
     async def start(self):
         """Initialize Kafka consumer and producer"""
@@ -120,7 +129,8 @@ class AlertKafkaConsumer:
             bootstrap_servers=self.config.KAFKA_BOOTSTRAP_SERVERS,
             group_id=self.config.KAFKA_GROUP_ID,
             auto_offset_reset='earliest',
-            enable_auto_commit=False
+            enable_auto_commit=False,
+            max_poll_interval_ms=MAX_POLL_INTERVAL_SECONDS * 1000,
         )
 
         # Producer for the dead-letter topic and the tenant-status stream. acks='all' + idempotence
@@ -155,9 +165,10 @@ class AlertKafkaConsumer:
         Each poll takes what one fetch returns, so one commit covers it: a commit is a round trip
         to the broker, and a batch of a fixed few records made that round trip the bound of the
         readings rate the worker keeps up with. The batch is committed once it is handled in
-        full. If a message cannot be handled (processed, or dead-lettered), the messages handled
-        before it are committed and the consumer is rewound past them, so only unhandled messages
-        are re-delivered, never silently skipped, whatever the batch's size.
+        full, or once it has run BATCH_SECONDS, when the messages it has not reached are fetched
+        again by the next poll. If a message cannot be handled (processed, or dead-lettered), the
+        messages handled before it are committed and the consumer is rewound past them, so only
+        unhandled messages are re-delivered, never silently skipped, whatever the batch's size.
 
         A commit lost to a rebalance rewinds the same way and carries on. Any other error from
         Kafka propagates: the loop ends, main exits non-zero and the container is restarted,
@@ -184,8 +195,17 @@ class AlertKafkaConsumer:
         """Handle and commit one batch. False when its rest must be redelivered: the messages handled
         before an unhandled one are committed first, so the rewind re-delivers from that one."""
         offsets = {}
+        deadline = self._clock() + BATCH_SECONDS
         for tp, messages in data.items():
             for message in messages:
+                if self._clock() > deadline:
+                    # Polled again within the broker's interval: what this batch handled is
+                    # committed and each partition fetched anew from its first message not
+                    # handled, without a backoff.
+                    for part, msgs in data.items():
+                        key = TopicPartition(part.topic, part.partition)
+                        self.consumer.seek(key, offsets.get(key, msgs[0].offset))
+                    return await self._commit(offsets) if offsets else True
                 if await self._handle_message(message) != HANDLED:
                     if offsets:
                         await self._commit(offsets)
