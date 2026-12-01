@@ -804,6 +804,10 @@ services:
       # ingestion-edge forwards the verified cert as X-Client-*; nothing else is read.
       DEVICE_IDENTITY_HEADERS: x-client
       INGESTION_WORKERS: ${INGESTION_WORKERS:?run scripts/host-memory.py}
+      # Each process's share of the requests the ingest path holds at once; past it, 503 naming the derived
+      # retry interval (ADR-0052 dec 2, 7).
+      INGESTION_IN_FLIGHT_PER_PROCESS: ${INGESTION_IN_FLIGHT_PER_PROCESS:?run scripts/host-memory.py}
+      INGESTION_RETRY_AFTER_SECONDS: ${INGESTION_RETRY_AFTER_SECONDS:?run scripts/host-memory.py}
       # The shared count of tenant quotas (ADR-0002 dec 3, ADR-0049 dec 4): counters only.
       QUOTA_REDIS_URL: redis://quota-redis:6379/0
       # The tenant's readings cap: a whole number, off, or a share of the ingest capacity; unset takes the
@@ -842,12 +846,24 @@ services:
     ports:
       - "${INGESTION_MTLS_PORT:-8443}:8443"
     volumes:
-      - ./services/ingestion_edge/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      # Templates the image's entrypoint renders into /etc/nginx with the INGESTION_EDGE_ variables only,
+      # never nginx's own: the main configuration and the device server.
+      - ./services/ingestion_edge/nginx-main.conf:/etc/nginx/templates/nginx.conf.template:ro
+      - ./services/ingestion_edge/nginx.conf:/etc/nginx/templates/conf.d/default.conf.template:ro
       # Server cert (handshake) — reuses the internal-CA TLS cert; device CA (verify + CRL).
       - "${TLS_CERT_DIR:-frontend-certs}:/etc/nginx/server:ro"
       - "${DEVICE_CA_DIR:-./deploy/device-ca}:/etc/nginx/device-ca:ro"
       # Reloads nginx when the CRL changes (re-sign or revoke), so a new list takes effect.
       - ./services/ingestion_edge/40-crl-reload.sh:/docker-entrypoint.d/40-crl-reload.sh:ro
+    environment:
+      NGINX_ENVSUBST_OUTPUT_DIR: /etc/nginx
+      NGINX_ENVSUBST_FILTER: ^INGESTION_EDGE_
+      # Sized from the requests in flight, the connections the fleet keeps open and the refusals of its
+      # retries (ADR-0052 dec 3, 7).
+      INGESTION_EDGE_UPSTREAM_KEEPALIVE: ${INGESTION_EDGE_UPSTREAM_KEEPALIVE:?run scripts/host-memory.py}
+      INGESTION_EDGE_WORKER_CONNECTIONS: ${INGESTION_EDGE_WORKER_CONNECTIONS:?run scripts/host-memory.py}
+      INGESTION_EDGE_OPEN_FILES: ${INGESTION_EDGE_OPEN_FILES:?run scripts/host-memory.py}
+      INGESTION_EDGE_KEEPALIVE: ${INGESTION_EDGE_KEEPALIVE:?run scripts/host-memory.py}
     depends_on:
       ingestion-service:
         condition: service_healthy
@@ -858,6 +874,10 @@ services:
     restart: unless-stopped
     mem_limit: ${INGESTION_EDGE_MEM_LIMIT:?run scripts/host-memory.py}
     memswap_limit: ${INGESTION_EDGE_MEMSWAP_LIMIT:?run scripts/host-memory.py}
+    # Its processor weight, the largest at which the admitted readings keep the capacity while the edge
+    # refuses the rest (ADR-0051 dec 7, ADR-0052 dec 8). A weight, never a limit: a limit throttles the
+    # edge's bursts even at a third of it.
+    cpu_shares: ${INGESTION_EDGE_CPU_SHARES:?run scripts/host-memory.py}
 
   # Re-signs the issuing intermediate's CRL before it expires (ADR-0007 dec 8). An expired CRL
   # makes the edge refuse EVERY device. It uses only the intermediate key, which already lives in

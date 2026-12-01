@@ -317,6 +317,28 @@ tests:
               description: "Demands have been refused at the readings_per_second cap for 15m. Read which tenants at GET /api/platform/quotas/refusals, then raise a tenant's override or the default (ADR-0049)."
               services: "ingestion-service, notebook-hub, api-gateway"
 
+  # Refusals past capacity: a 3-minute burst does not fire, 10 minutes of them do; they stop, it clears.
+  - interval: 1m
+    input_series:
+      - series: 'ingestion_refused_past_capacity_total{platform="industryflow", job="ingestion-service"}'
+        values: '0x10 0+50x3 150x10 150+20x20 550x30'
+    alert_rule_test:
+      - eval_time: 16m
+        alertname: IndustryFlowIngestPastCapacity
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: IndustryFlowIngestPastCapacity
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "Device readings are refused past the ingest capacity"
+              description: "The ingest path has refused readings at its bound for 10m: the tenants' caps together, or the deployment's evaluation, admit more than it carries. Compare the readings caps with INGEST_CAPACITY_READINGS_PER_SECOND, or give the deployment more resources (ADR-0052)."
+              services: "ingestion-service"
+      - eval_time: 70m
+        alertname: IndustryFlowIngestPastCapacity
+        exp_alerts: []
+
   # A count that cannot be read fires at once: no cap holds meanwhile.
   - interval: 1m
     input_series:

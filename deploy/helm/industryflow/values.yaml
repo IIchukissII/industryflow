@@ -186,6 +186,8 @@ apps:
     digest: ""
     # Its uvicorn worker count, of its measured processor time (measuredResources.processes, ADR-0050 dec 9).
     processEnv: [INGESTION_WORKERS]
+    # Each process's share of the readings in flight; past it, 503 (measuredResources.admission, ADR-0052 dec 2, 5).
+    admissionEnv: [INGESTION_IN_FLIGHT_PER_PROCESS, INGESTION_RETRY_AFTER_SECONDS]
     # mTLS-only, holds no DB role and no app secrets (ADR-0002) — gets no Secret.
     secretKeys: []
     # Scraped through a metrics-only listener in the pod, never on the device port, which only the
@@ -993,7 +995,7 @@ measuredResources:
     alert-service-detector: { requests: { memory: 68Mi }, limits: { memory: 135Mi } }
     api-gateway: { requests: { memory: 182Mi }, limits: { memory: 254Mi } }
     frontend: { requests: { memory: 22Mi }, limits: { memory: 28Mi } }
-    ingestion-service: { requests: { memory: 79Mi }, limits: { memory: 140Mi } }
+    ingestion-service: { requests: { memory: 93Mi }, limits: { memory: 155Mi } }
     kafka: { requests: { memory: 567Mi }, limits: { memory: 995Mi } }
     kafka-exporter: { requests: { memory: 34Mi }, limits: { memory: 37Mi } }
     minio: { requests: { memory: 407Mi }, limits: { memory: 488Mi } }
@@ -1031,4 +1033,11 @@ measuredResources:
     API_GATEWAY_WORKERS: "1"
     INGESTION_WORKERS: "1"
     ML_SERVICE_WORKERS: "1"
+  admission:
+    INGESTION_IN_FLIGHT_PER_PROCESS: "83"
+    INGESTION_RETRY_AFTER_SECONDS: "1"
+    INGESTION_EDGE_KEEPALIVE: "1500ms"
+    INGESTION_EDGE_UPSTREAM_KEEPALIVE: "168"
+    INGESTION_EDGE_WORKER_CONNECTIONS: "1192"
+    INGESTION_EDGE_OPEN_FILES: "1207"
 # <<< measured resources <<<

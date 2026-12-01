@@ -1,0 +1,267 @@
+# SPDX-FileCopyrightText: 2026 The IndustryFlow contributors
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+"""The performance model's own behaviour (ADR-0051), on a model whose parameters are written here: the
+states it predicts and the allotments it chooses, not the platform's measured figures (those are the
+budget's guards)."""
+
+from __future__ import annotations
+
+import copy
+import sys
+
+import pytest
+from _repo import ROOT
+
+sys.path.insert(0, str(ROOT / "scripts"))
+import performance_model as pm  # noqa: E402
+
+MODEL = {
+    "reference": {"work_per_processor": 1000.0},
+    "reference_rate": 500,
+    "criteria": {"p95_ms": 500, "lag_growth_per_second": 5.0},
+    "contention": {"burst": 0.5},
+    "latency": {"mean_base_ms": 10, "mean_process_ms": 6, "mean_ack_ms": 15, "p95_base_ms": 0,
+                "p95_process_ms": 25, "p95_ack_ms": 50, "mean_edge_ms": 2500, "p95_edge_ms": 5000,
+                "tail": 3.0, "refusal_ms": 50},
+    "memory": {"headroom": 1.1, "swap_slowdown": 1.0},
+    "ingest": {"part": "ingest", "edge": "edge", "stream": "stream", "reading_interval_s": 0.5},
+    "checked": {"processors_min": 2, "processors_max": 4, "rate_max": 1000, "new_connections_max": 300},
+    "parts": {
+        "edge": {"services": ["edge"], "path": "edge", "rest": 0.0, "work": 0.0002, "work_connection": 0.002,
+                 "over": 0.0, "memory_per_slot_kib": 0.16,
+                 "stall_base": 0.5, "stall_scale": 2.0,
+                 "memory_base_mib": 10, "cold_mib": 0, "memory_per_connection_kib": 32, "descriptors_own": 4},
+        "ingest": {"services": ["ingest"], "path": "ingest", "var": "W", "per_process": 1.0, "rest": 0.1,
+                   "rest_per_process": 0.05, "work": 0.001, "over": 0.0, "stall_base": 0.2, "stall_scale": 1.7,
+                   "memory_base_mib": 60, "cold_mib": 50, "memory_per_process_mib": 50, "measured_processes": 1,
+                   "memory_per_item_kib": 200},
+        "stream": {"services": ["stream"], "rest": 0.3, "work": 0.0002, "over": 1.0, "over_max": 0.5,
+                   "ack_s": 0.0005, "stall_base": 0.5, "stall_scale": 2.0,
+                   "memory_base_mib": 500, "cold_mib": 100},
+        "consumer": {"services": ["consumer"], "per_process": 1.0, "rest": 0.1, "work": 0.0003, "wait_s": 0.001,
+                     "over": 0.0, "stall_base": 0.1, "stall_scale": 1.7, "memory_base_mib": 40, "cold_mib": 20},
+    },
+}
+
+
+def model(**changes):
+    m = copy.deepcopy(MODEL)
+    for path, value in changes.items():
+        *keys, last = path.split("__")
+        d = m
+        for k in keys:
+            d = d[k]
+        d[last] = value
+    return m
+
+
+def last(m, host, procs, rate, **allot):
+    a = pm.allotment(m, procs, host)
+    for k, v in allot.items():
+        part, field = k.split("__")
+        setattr(a[part], field, v)
+    return pm.run(m, host, a, rate)
+
+
+def test_the_processors_are_shared_and_an_elastic_part_takes_only_what_is_left():
+    roomy = last(model(), pm.Host(4), {"W": 1}, 300)[-1]
+    tight = last(model(), pm.Host(1), {"W": 1}, 300)[-1]
+    # The elastic share costs no reading: the stream keeps up on one processor with less of it.
+    assert tight.parts["stream"].cores < roomy.parts["stream"].cores
+    assert tight.parts["stream"].queue == pytest.approx(0.0, abs=1.0)
+    assert roomy.free_cores >= 0
+
+
+def test_a_part_short_of_processor_waits_and_falls_behind():
+    states = last(model(), pm.Host(1), {"W": 1}, 900)
+    v = pm.judge(model(), states)
+    assert not v.ok
+    assert any(ps.cpu_wait > 0 for ps in states[-1].parts.values())
+
+
+def test_a_member_waiting_on_a_store_bounds_its_rate_whatever_the_processors():
+    # One member: 1 / (0.3 ms + 1 ms) = 769 messages/s, however many processors, and the lag the criteria
+    # let grow.
+    m = model()
+    rate, bound = pm.capacity(m, pm.Host(16), pm.allotment(m, {"W": 4}, pm.Host(16)))
+    assert 700 < rate <= 769 + m["criteria"]["lag_growth_per_second"] and bound.startswith("consumer")
+    states = last(m, pm.Host(16), {"W": 4}, 900)
+    assert states[-1].parts["consumer"].cores < 0.5, "a waiting member does not use the processor it waits beside"
+
+
+def test_the_bound_refuses_past_it_and_keeps_the_admitted_latency():
+    m = model()
+    h = pm.Host(4)
+    free = last(m, h, {"W": 1}, 2000)[-1]
+    held = last(m, h, {"W": 1}, 2000, ingest__bound=50)[-1]
+    assert held.refused > 0 and held.in_flight <= 50 + 1e-6
+    assert held.p95_ms < free.p95_ms
+
+
+def test_memory_below_the_need_swaps_slows_and_past_the_swap_is_killed():
+    m = model()
+    h = pm.Host(4)
+    loose = last(m, h, {"W": 1}, 400)[-1].parts["ingest"]
+    tight = last(m, h, {"W": 1}, 400, ingest__memory_mib=30, ingest__swap_mib=100)[-1].parts["ingest"]
+    killed = last(m, h, {"W": 1}, 400, ingest__memory_mib=30, ingest__swap_mib=5)
+    assert tight.swap_mib > 0 and tight.memory_wait > 0 and loose.memory_wait == 0
+    assert not pm.judge(m, killed).ok and pm.judge(m, killed).bound == "ingest: memory"
+
+
+def test_a_process_more_holds_its_memory():
+    m = model()
+    one = last(m, pm.Host(4), {"W": 1}, 100)[-1].parts["ingest"].memory_mib
+    three = last(m, pm.Host(4), {"W": 3}, 100)[-1].parts["ingest"].memory_mib
+    assert three - one == pytest.approx(2 * 50, abs=1)
+
+
+def test_the_evaluation_sizes_the_bound_the_edge_and_the_memory_from_the_states():
+    m = model()
+    h = pm.Host(4, 1.0, 8192, 4096)
+    point, front = pm.evaluate(m, h, lambda procs, allot: 3 - procs["W"])
+    a = point.allot
+    # The bound's admitted readings meet the criteria; with the fleet's retries offered past the rate
+    # (ADR-0052 dec 1) the edge takes them all, refuses them cleanly, and the admitted readings keep the rate.
+    assert pm.judge(m, pm.run(m, h, a, point.rate)).ok
+    assert a["ingest"].bound >= 1 and a["edge"].weight in pm.EDGE_WEIGHTS and a["edge"].cpu_limit is None
+    assert a["edge"].refusals == pm.retried(m, point.rate, a["ingest"].retry_after_s) >= point.rate
+    past = pm.run(m, h, a, point.rate + a["edge"].refusals)
+    tail = past[pm.SETTLE // 2:]
+    assert sum(s.parts["ingest"].served for s in tail) / len(tail) >= 0.98 * point.rate
+    assert all(s.refused > 0 and s.outside <= 1e-3 * s.rate for s in tail)
+    # A slot for every connection kept at the rate and every active one past it; past capacity the edge
+    # closes idle connections rather than refuse an active one.
+    carried = pm.run(m, h, a, point.rate)
+    assert max(s.connections for s in carried) <= a["edge"].connections
+    assert max(s.connections for s in carried) >= point.rate * min(m["ingest"]["reading_interval_s"],
+                                                                    a["edge"].keepalive_s)
+    assert max(s.active_connections for s in past) <= a["edge"].connections
+    assert all(s.connections_refused == 0 for s in past)
+    assert all(not ps.killed for s in past for ps in s.parts.values())
+    assert a["edge"].memory_mib >= a["edge"].memory_state_mib
+    assert [p.sessions for p in front] == sorted(p.sessions for p in front)
+
+
+def test_the_objective_picks_a_point_and_the_gradient_names_what_helps():
+    m = model()
+    h = pm.Host(2, 1.0, 8192, 4096)
+    point, front = pm.evaluate(m, h, lambda procs, allot: 4 - procs["W"])
+    assert pm.choose(front, "rate").rate == max(p.rate for p in front)
+    g = pm.gradient(m, h, point)
+    assert set(g) == {"processor", "W"}
+    # Bounded by memory, a GiB more raises the rate the states leave one session room for.
+    tight = lambda procs, allot, host=h: 1 if allot["ingest"].bound <= 30 * (host.memory_mib / 8192) ** 4 else 0
+    point, _ = pm.evaluate(m, h, lambda procs, allot: tight(procs, allot))
+    g = pm.gradient(m, h, point, tight)
+    assert g["memory_gib"] > 0
+
+
+def test_faster_processors_carry_more():
+    m = model(parts__consumer__wait_s=0.0)
+    slow = pm.capacity(m, pm.Host(2, 1.0), pm.allotment(m, {"W": 2}, pm.Host(2)))[0]
+    fast = pm.capacity(m, pm.Host(2, 2.0), pm.allotment(m, {"W": 2}, pm.Host(2)))[0]
+    assert fast > slow
+
+
+def test_a_host_outside_the_checked_resources_is_an_extrapolation():
+    assert pm.extrapolated(MODEL, pm.Host(8), 500)
+    assert not pm.extrapolated(MODEL, pm.Host(4), 500)
+    # A fleet opening a connection per reading, past the new connections the edge was checked at.
+    m = model(ingest__reading_interval_s=5.0)
+    assert pm.extrapolated(m, pm.Host(4), 500, _edge(m, 1.5))
+    assert not pm.extrapolated(m, pm.Host(4), 500, _edge(m, 5.5))
+
+
+def _edge(m, keepalive):
+    a = pm.allotment(m, {"W": 1}, pm.Host(4))
+    a["edge"].keepalive_s = keepalive
+    return a
+
+
+def test_a_device_that_outwaits_the_keepalive_pays_a_handshake_per_reading():
+    """ADR-0052 dec 3: a device waiting longer between readings than the edge keeps its connection opens one
+    per reading, and the edge takes fewer readings per processor than for one that keeps it."""
+    m = model(ingest__reading_interval_s=5.0)
+    kept = pm.edge_ceiling(m, pm.Host(4), _edge(m, 5.5))
+    new = pm.edge_ceiling(m, pm.Host(4), _edge(m, 1.5))
+    assert pm.new_connection_share(m, _edge(m, 5.5)) == 0 and pm.new_connection_share(m, _edge(m, 1.5)) == 1
+    assert new < kept / 5
+
+
+def test_the_connections_held_are_the_devices_or_the_readings_within_the_keepalive():
+    m = model(ingest__reading_interval_s=5.0)
+    assert pm.held_connections(m, _edge(m, 5.5), 100) == 100 * 5.0      # one per device
+    assert pm.held_connections(m, _edge(m, 1.5), 100) == 100 * 1.5      # one per reading within it
+
+
+def test_the_keepalives_outlast_a_retry_and_the_longer_one_the_fleets_interval():
+    """ADR-0052 dec 1, 3: a refused device's retry finds its connection; the evaluation weighs keeping every
+    device's connection against a handshake per reading."""
+    m = model(ingest__reading_interval_s=5.0)
+    margin = m["criteria"]["p95_ms"] / 1000
+    assert pm.keepalives(m, 1) == (5.0 + margin, 1 + margin)
+    assert pm.keepalives(m, 2) == (5.0 + margin, 2 + margin, 1 + margin)
+    assert len(pm.keepalives(model(ingest__reading_interval_s=0.2), 1)) == 2
+
+
+def test_a_retry_past_the_keepalive_pays_a_handshake():
+    m = model(ingest__reading_interval_s=30.0)
+    a = _edge(m, 1.5)
+    a["ingest"].retry_after_s = 30
+    assert pm.new_retry_share(a, m) == 1
+    a["ingest"].retry_after_s = 1
+    assert pm.new_retry_share(a, m) == 0
+
+
+def test_short_of_memory_the_evaluation_admits_the_rate_that_fits():
+    """ADR-0051 dec 2: when a configuration's states at its capacity leave no room for one session, the
+    front holds the highest rate whose states do."""
+    m = model()
+    h = pm.Host(4, 1.0, 8192, 4096)
+    full, _ = pm.evaluate(m, h, lambda procs, allot: 1)
+    # Room for one session only while the ingest path holds no more in flight than at half the capacity.
+    procs, keepalive, retry = full.states["processes"], full.states["keepalive"], full.states["retry_after"]
+    limit = pm.sized_capacity(m, h, procs, keepalive, retry, rate=full.rate // 2)[2]["ingest"].bound
+    tight, _ = pm.evaluate(m, h, lambda p, allot: 1 if allot["ingest"].bound <= limit else 0)
+    assert 0 < tight.rate < full.rate and tight.allot["ingest"].bound <= limit
+
+
+def test_the_edge_saturates_not_linearly():
+    """ADR-0051 premise 3: the edge's wait hardly moves at low utilisation and grows without bound near its
+    workers' capacity: twice the handshakes cost far more than twice the wait."""
+    m = model(ingest__reading_interval_s=5.0)
+    h = pm.Host(4)
+    a = _edge(m, 1.5)
+    low, mid, high = (pm.run(m, h, a, r)[-1].p95_ms for r in (200, 400, 600))
+    assert (high - mid) > 2 * (mid - low) > 0
+
+
+def test_the_edge_refuses_cleanly_what_a_fleet_sized_to_the_rate_retries():
+    """ADR-0052 dec 1: a device retries after the interval a refusal names, or its own if shorter: a fleet
+    sized to the rate offers at most the rate times its interval over the retry interval, at least twice it."""
+    assert pm.retried(model(ingest__reading_interval_s=0.5), 100, 1) == 100
+    assert pm.retried(model(ingest__reading_interval_s=30.0), 100, 1) == 3000
+    # A longer retry interval spreads the retries: at the fleet's own interval, the rate itself again.
+    assert pm.retried(model(ingest__reading_interval_s=30.0), 100, 30) == 100
+
+
+def test_a_refusal_names_at_most_the_fleets_interval():
+    """ADR-0052 dec 1: a retry never comes after the device's next reading."""
+    assert pm.retry_intervals(model(ingest__reading_interval_s=0.5)) == (1,)
+    assert pm.retry_intervals(model(ingest__reading_interval_s=30.0)) == (1, 2, 5, 10, 20, 30)
+
+
+def test_a_worker_holds_its_share_of_the_slots_and_the_spread():
+    assert pm.worker_share(400, 4) == 100 + 30
+    assert pm.worker_share(1, 4) == 2
+
+
+def test_no_capacity_above_the_rate_the_need_was_measured_at():
+    """ADR-0050 Deferred: above the reference rate the platform's need is not measured; the evaluation
+    carries no more, and names the measurement as the bound."""
+    m = model()
+    h = pm.Host(16, 1.0, 1 << 20, 4096)
+    rate, why, _ = pm.sized_capacity(m, h, {"W": 2}, 1.5, 1)
+    assert rate == m["reference_rate"] and why == pm.MEASURED

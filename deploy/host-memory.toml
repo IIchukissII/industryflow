@@ -14,8 +14,7 @@
 #   (an nginx reload's workers, a burst of TLS connections) are an amount, not a fraction. It also keeps every
 #   limit above 0, which Docker reads as none.
 # [reference]: the highest ingest rate the need was measured at, on which host; the need below it is taken as
-#   at it, and no capacity above it is derived (ADR-0050 Deferred).
-# [ingest]: the rate the ingest path and the stream engines carry per processor at their objective, measured.
+#   at it. The capacity is the performance model's (deploy/performance-model.toml, ADR-0051).
 # [floor]: the smallest host the platform is held to (ADR-0050 dec 6): 8 GB as the reference host reports it,
 #   and its swap. A guard fails when the platform, the reserve and one authoring session's guarantee no longer
 #   fit it.
@@ -38,7 +37,9 @@
 #   on the journeys, each the highest of the measured runs (cAdvisor's container_cpu_usage_seconds_total).
 #   It runs as many processes as the larger, the first scaled to the deployment's ingest capacity, fills
 #   with the headroom, at least one; var carries the count. measured_processes: the count its need was
-#   measured with; a guard fails when the derived count differs, until the need is measured again.
+#   measured with; resident_per_process_mib and cold_per_process_mib, what each process beyond it holds
+#   (measured with one and with two processes, 2026-11-29), so a count the performance model chooses
+#   (ADR-0051) has its memory; a count beyond the measured ones is an extrapolation.
 # profile: the Compose profile a service runs under, as docker-compose.yml names it; it holds the host's
 #   memory only where COMPOSE_PROFILES names the profile.
 # effective_cache_size is the planner's guess of the cache it reads through: half the reserve, as before.
@@ -52,11 +53,6 @@ heap_headroom = 2.5
 readings_per_second = 500
 host_mib = 7765
 measured = 2026-11-29
-
-[ingest]
-# 500 readings/s sustained for 56 minutes on 4 processors, p95 within the objective (capacity.md).
-readings_per_second_per_cpu = 125
-measured = 2026-10-18
 
 [floor]
 memory_mib = 7765
@@ -187,6 +183,8 @@ var = "API_GATEWAY_WORKERS"
 cpu_at_reference = 0.019
 cpu_on_journeys = 0.271
 measured_processes = 1
+resident_per_process_mib = 28
+cold_per_process_mib = 105
 measured = 2026-11-29
 
 [services.frontend]
@@ -204,6 +202,8 @@ var = "INGESTION_WORKERS"
 cpu_at_reference = 0.723
 cpu_on_journeys = 0.598
 measured_processes = 1
+resident_per_process_mib = 55
+cold_per_process_mib = 52
 measured = 2026-11-29
 
 [services.ingestion-edge]
@@ -230,6 +230,8 @@ var = "ML_SERVICE_WORKERS"
 cpu_at_reference = 0.008
 cpu_on_journeys = 0.162
 measured_processes = 1
+resident_per_process_mib = 202
+cold_per_process_mib = 117
 measured = 2026-11-29
 
 [services.notebook-hub]
