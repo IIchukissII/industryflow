@@ -6,14 +6,21 @@
 Alert Detection Service - Schema-per-Tenant Architecture
 
 A worker with no HTTP API of its own; alerting's HTTP surface is the API gateway (ADR-0031 decision 2).
+
+It runs ALERT_DETECTOR_WORKERS members of one consumer group, each a process owning whole partitions of
+the readings topic (ADR-0005 dec 7). The first member, this process, also runs the loops that act on all
+tenants at once (ML and drift evaluation, the tenant-status publisher), which one process must own; it
+starts the others and stops with any of them.
 """
 import asyncio
 import asyncpg
+import multiprocessing
+import os
 import signal
 import logging
 import sys
 
-from config import config, db_ssl_context
+from config import config, db_ssl_context, member_heartbeat
 from repository import RuleRepository, AlertRepository
 from rules_engine import RulesEngine
 from kafka_consumer import AlertKafkaConsumer
@@ -24,9 +31,29 @@ from industryflow_contracts import build_info, quotas
 # Configure logging
 logging.basicConfig(
     level=getattr(logging, str(config.LOG_LEVEL).upper(), logging.INFO),
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+    format='%(asctime)s - %(processName)s - %(name)s - %(levelname)s - %(message)s'
 )
 logger = logging.getLogger(__name__)
+
+# Each loop holds at most one database connection at a time: the first member runs five (the consumer,
+# the rule reload, ML and drift evaluation, the tenant-status publisher), every other member two.
+FIRST_MEMBER_CONNECTIONS = 5
+MEMBER_CONNECTIONS = 2
+# How long a stopping member has to leave the group before it is killed: within Compose's and the
+# kubelet's grace of 10 s.
+MEMBER_STOP_SECONDS = 8.0
+
+
+async def watch_members(members, parent: int | None = None, interval: float = 1.0) -> None:
+    """Return when a member process has exited or, in a member, when the process that started it has
+    (its parent id changed): a member is never left consuming alone, nor the group short of one."""
+    while True:
+        for m in members:
+            if not m.is_alive():
+                raise RuntimeError(f"{m.name} exited with {m.exitcode}")
+        if parent is not None and os.getppid() != parent:
+            raise RuntimeError("the first member exited")
+        await asyncio.sleep(interval)
 
 
 async def wait_for_first_exit(tasks, still_running) -> None:
@@ -47,7 +74,13 @@ async def wait_for_first_exit(tasks, still_running) -> None:
 class AlertService:
     """Main Alert Detection Service with schema-per-tenant support"""
     
-    def __init__(self):
+    def __init__(self, member: int = 0, members=(), parent: int | None = None):
+        # This process's member number; the processes of the other members (the first member's), and the
+        # first member's process id (another member's).
+        self.member = member
+        self.members = list(members)
+        self.parent = parent
+        self.members_task = None
         self.db_pool = None
         self.feature_store = None
         self.rules_engine = None
@@ -75,8 +108,8 @@ class AlertService:
             database=config.TIMESCALEDB_DB,
             user=config.ALERT_SERVICE_DB_USER,
             password=config.ALERT_SERVICE_DB_PASSWORD,
-            min_size=5,
-            max_size=10,
+            min_size=1,
+            max_size=FIRST_MEMBER_CONNECTIONS if self.member == 0 else MEMBER_CONNECTIONS,
             command_timeout=60,
             ssl=db_ssl_context(),
         )
@@ -99,7 +132,8 @@ class AlertService:
         logger.info("Starting Kafka consumer...")
         self.kafka_consumer = AlertKafkaConsumer(
             config=config,
-            rules_engine=self.rules_engine
+            rules_engine=self.rules_engine,
+            heartbeat_file=member_heartbeat(config.HEARTBEAT_FILE, self.member),
         )
         await self.kafka_consumer.start()
         
@@ -244,19 +278,24 @@ class AlertService:
             return
         self.running = True
 
-        # Start periodic rule reload task
+        # Every member reloads the rules and consumes its partitions.
         self.reload_task = asyncio.create_task(self._periodic_reload())
-
-        # Start periodic ML evaluation task
-        self.ml_eval_task = asyncio.create_task(self._periodic_ml_evaluation())
-
-        # Start periodic drift evaluation task (ADR-0021)
-        self.drift_eval_task = asyncio.create_task(self._periodic_drift_evaluation())
-
-        # Start Kafka consumer task
         self.consume_task = asyncio.create_task(
             self.kafka_consumer.consume_messages()
         )
+        tasks = {self.reload_task: "reload_task", self.consume_task: "consume_task"}
+        if self.members or self.parent is not None:
+            self.members_task = asyncio.create_task(watch_members(self.members, self.parent))
+            tasks[self.members_task] = "members_task"
+        if self.member != 0:
+            logger.info(f"Alert detection member {self.member} is running")
+            await wait_for_first_exit(tasks, lambda: self.running)
+            return
+
+        # The first member alone runs what acts on every tenant at once.
+        self.ml_eval_task = asyncio.create_task(self._periodic_ml_evaluation())
+        # Periodic drift evaluation (ADR-0021)
+        self.drift_eval_task = asyncio.create_task(self._periodic_drift_evaluation())
 
         # Publish every tenant's status for ingestion (ADR-0033 dec 3), on its own timer.
         self.status_task = asyncio.create_task(tenant_status_publisher.run(
@@ -281,13 +320,9 @@ class AlertService:
         logger.info(f"Tenant status: {config.KAFKA_TOPIC_TENANT_STATUS} every "
                     f"{config.TENANT_STATUS_PUBLISH_SECONDS}s")
 
-        tasks = {
-            self.reload_task: "reload_task",
-            self.ml_eval_task: "ml_eval_task",
-            self.drift_eval_task: "drift_eval_task",
-            self.consume_task: "consume_task",
-            self.status_task: "status_task",
-        }
+        logger.info(f"Group members: {len(self.members) + 1}")
+        tasks.update({self.ml_eval_task: "ml_eval_task", self.drift_eval_task: "drift_eval_task",
+                      self.status_task: "status_task"})
         await wait_for_first_exit(tasks, lambda: self.running)
 
     def stop(self):
@@ -298,7 +333,7 @@ class AlertService:
         if self.kafka_consumer:
             self.kafka_consumer.running = False
         for task in (self.reload_task, self.ml_eval_task, self.drift_eval_task, self.consume_task,
-                     self.status_task):
+                     self.status_task, self.members_task):
             if task:
                 task.cancel()
     
@@ -318,7 +353,9 @@ class AlertService:
             self.consume_task.cancel()
         if self.status_task:
             self.status_task.cancel()
-        
+        if self.members_task:
+            self.members_task.cancel()
+
         # Stop Kafka consumer
         if self.kafka_consumer:
             await self.kafka_consumer.stop()
@@ -335,9 +372,9 @@ class AlertService:
         logger.info("Alert Detection Service stopped")
 
 
-async def main():
-    """Main entry point. Exits non-zero when initialisation fails or any loop dies."""
-    service = AlertService()
+async def main(member: int = 0, members=(), parent: int | None = None):
+    """One member's entry point. Exits non-zero when initialisation fails or any loop dies."""
+    service = AlertService(member, members, parent)
 
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
@@ -355,8 +392,49 @@ async def main():
     return exit_code
 
 
+def run_member(member: int, parent: int) -> None:
+    """Another member's process: its own consumer and rule reload, stopped with the first member."""
+    sys.exit(asyncio.run(main(member, parent=parent)))
+
+
+def start_members(count: int) -> list:
+    """The processes of members 1 .. count - 1, each started fresh (spawn): a fork would copy this
+    process's event loop and sockets."""
+    ctx = multiprocessing.get_context("spawn")
+    members = [ctx.Process(target=run_member, args=(i, os.getpid()), name=f"member-{i}") for i in range(1, count)]
+    for m in members:
+        m.start()
+    return members
+
+
+def stop_members(members, timeout: float = MEMBER_STOP_SECONDS) -> None:
+    """Ask every member to leave the group, then kill what has not within ``timeout``."""
+    for m in members:
+        if m.is_alive():
+            m.terminate()
+    for m in members:
+        m.join(timeout)
+        if m.is_alive():
+            m.kill()
+            m.join()
+
+
+def serve(count: int) -> int:
+    """Run the group's ``count`` members: this process the first, the others in processes of their own.
+    The exit is non-zero when any member failed."""
+    if count < 1:
+        logger.error(f"ALERT_DETECTOR_WORKERS must be at least 1, not {count}")
+        return 1
+    members = start_members(count)
+    try:
+        code = asyncio.run(main(0, members))
+    finally:
+        stop_members(members)
+    return code
+
+
 if __name__ == "__main__":
     # The commit this image was built from, alone on a port of its own (ADR-0016 dec 8): the worker serves
     # no other metrics and no HTTP API (ADR-0031 dec 2). It fails soft and is not part of liveness.
     build_info.serve("alert-service-detector")
-    sys.exit(asyncio.run(main()))
+    sys.exit(serve(config.ALERT_DETECTOR_WORKERS))

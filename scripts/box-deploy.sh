@@ -23,17 +23,27 @@
 # deploy changed is recreated (scripts/compose_file_mounts.py); the monitoring stack is recreated last
 # whatever changed, since it also reads directories of rules and dashboards.
 #
-# A failure never leaves the stream engines stopped: they are started again on any exit.
+# An upgrade whose detector runs more group members than the readings topic has partitions raises them
+# drained (ADR-0005 dec 8): ingest paused, the job waits until every reader has handled what the topic
+# holds, raises, and ingest starts again with the stack.
+#
+# A failure never leaves the stream engines or ingest stopped: they are started again on any exit.
 set -euo pipefail
 SPARK=(spark-streaming spark-aggregations)
+INGEST=(ingestion-service ingestion-edge)
 spark_down=0
-restore_spark() {
+ingest_down=0
+restore() {
     if [ "$spark_down" = 1 ]; then
         echo "box-deploy: failed; starting the stream engines again" >&2
         docker compose start "${SPARK[@]}" || true
     fi
+    if [ "$ingest_down" = 1 ]; then
+        echo "box-deploy: failed; starting ingest again" >&2
+        docker compose start "${INGEST[@]}" || true
+    fi
 }
-trap restore_spark EXIT
+trap restore EXIT
 cd "$(dirname "$0")/.."
 ref="${1:-origin/main}"
 min_free="${BOX_MIN_FREE_GB:-20}"
@@ -95,6 +105,16 @@ echo "== backup"
 docker compose --profile backup run --rm --no-deps db-backup
 echo "== schema"
 docker compose up --no-deps --exit-code-from db-migrate db-migrate
+echo "== partitions"
+# The readings topic's partitions for the new count of the detector's members (ADR-0005 dec 8): a raise
+# waits, ingest paused, for every reader to drain it; the running detector keeps consuming meanwhile.
+due="$(docker compose run --rm --no-deps topic-partitions python topic_partitions.py --due)"
+echo "$due"
+if [ "$due" = raise ]; then
+    ingest_down=1
+    docker compose stop "${INGEST[@]}"
+    docker compose run --rm --no-deps topic-partitions
+fi
 echo "== up"
 # --remove-orphans: a service the checkout no longer defines stops with the upgrade, not after it.
 docker compose "${UP_PROFILES[@]}" up -d --remove-orphans
@@ -103,6 +123,7 @@ docker compose up -d --no-deps --force-recreate ingestion-edge
 docker compose exec -T frontend nginx -s reload
 docker compose start "${SPARK[@]}"
 spark_down=0
+ingest_down=0
 echo "== single-file configs"
 # A service that mounts a file this deploy changed still holds the replaced file: recreate it.
 changed="$(mktemp)"

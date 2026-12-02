@@ -71,7 +71,9 @@ def _chart():
     template = open(os.path.join(_CHART, "templates", "configmap.yaml")).read()
     # The ConfigMap is shared by every app (envFrom): its rendered keys plus values.config.
     configmap = set(re.findall(r"^\s{2}([A-Z][A-Z0-9_]*):", template, re.M)) | set(values["config"])
-    return configmap, set(values["apps"][_APP]["secretKeys"])
+    # Its process counts, each from measuredResources.processes (apps.yaml, processEnv).
+    processes = set(values["apps"][_APP].get("processEnv", []))
+    return configmap | processes, set(values["apps"][_APP]["secretKeys"])
 
 
 def test_every_variable_compose_sets_for_the_worker_is_read_by_config():

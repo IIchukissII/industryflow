@@ -220,6 +220,15 @@ resident_mib = 33
 cold_mib = 61
 probe = "python"
 
+[services.alert-service-detector.processes]
+var = "ALERT_DETECTOR_WORKERS"
+cpu_at_reference = 0.45
+cpu_on_journeys = 0.45
+measured_processes = 1
+resident_per_process_mib = 33
+cold_per_process_mib = 61
+measured = 2026-12-02
+
 [services.ml-service-api]
 resident_mib = 352
 cold_mib = 450

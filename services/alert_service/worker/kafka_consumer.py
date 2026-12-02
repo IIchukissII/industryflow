@@ -106,7 +106,7 @@ def decode_message(raw: Optional[bytes]) -> dict:
 class AlertKafkaConsumer:
     """Kafka consumer for sensor data with schema-per-tenant routing"""
 
-    def __init__(self, config, rules_engine):
+    def __init__(self, config, rules_engine, heartbeat_file: Optional[str] = None):
         self.config = config
         self.rules_engine = rules_engine
         self.consumer: Optional[AIOKafkaConsumer] = None
@@ -117,7 +117,8 @@ class AlertKafkaConsumer:
         self._retry_backoff = config.KAFKA_RETRY_BACKOFF_SECONDS
         self._max_backoff = config.KAFKA_MAX_BACKOFF_SECONDS
         self._dlq_topic = config.KAFKA_TOPIC_DLQ
-        self._heartbeat_file = config.HEARTBEAT_FILE
+        # This member's own liveness file (config.member_heartbeat).
+        self._heartbeat_file = heartbeat_file or config.HEARTBEAT_FILE
         # One message is handled within the time the batch leaves and the heartbeat allows, or the
         # worker would be dropped by the broker or restarted while it progresses.
         longest = message_seconds_at_most(config)

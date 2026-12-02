@@ -160,8 +160,13 @@ measured = 2026-12-01
 
 [parts.alert-service-detector]
 services = ["alert-service-detector"]
+var = "ALERT_DETECTOR_WORKERS"
 per_process = 1.0
 rest = 0.125
+rest_per_process = 0.06
+connections_role = "alert_service_user"
+connections_first = 5
+connections_per_process = 2
 work = 0.000657
 wait_s = 0.0006
 over = 0.044

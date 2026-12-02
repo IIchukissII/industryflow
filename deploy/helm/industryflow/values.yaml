@@ -169,6 +169,10 @@ apps:
     image: industryflow-alert-service-detector
     digest: ""
     secretKeys: [ALERT_SERVICE_DB_PASSWORD, INTERNAL_SERVICE_TOKEN]
+    # Its group members, each a process (measuredResources.processes, ADR-0005 dec 7); started once the
+    # readings topic holds a partition for each (ADR-0005 dec 8).
+    processEnv: [ALERT_DETECTOR_WORKERS]
+    topicReady: true
     replicas: 1
     port: null
     probe: null
@@ -186,6 +190,9 @@ apps:
     digest: ""
     # Its uvicorn worker count, of its measured processor time (measuredResources.processes, ADR-0050 dec 9).
     processEnv: [INGESTION_WORKERS]
+    # Started once the readings topic holds the alert worker's partitions: auto-creation would give it the
+    # broker's default count (ADR-0005 dec 8).
+    topicReady: true
     # Each process's share of the readings in flight; past it, 503 (measuredResources.admission, ADR-0052 dec 2, 5).
     admissionEnv: [INGESTION_IN_FLIGHT_PER_PROCESS, INGESTION_RETRY_AFTER_SECONDS]
     # mTLS-only, holds no DB role and no app secrets (ADR-0002) — gets no Secret.
@@ -1032,6 +1039,7 @@ measuredResources:
     MLFLOW_WORKERS: "1"
     API_GATEWAY_WORKERS: "1"
     INGESTION_WORKERS: "1"
+    ALERT_DETECTOR_WORKERS: "1"
     ML_SERVICE_WORKERS: "1"
   admission:
     INGESTION_IN_FLIGHT_PER_PROCESS: "83"

@@ -78,3 +78,60 @@ def test_health_check_fails_on_a_stale_or_missing_heartbeat(tmp_path, monkeypatc
     old = time.time() - 300
     os.utime(hb, (old, old))
     assert healthcheck.main() == 1          # the loop stopped polling
+
+
+def test_health_check_fails_when_any_member_s_heartbeat_is_stale(tmp_path, monkeypatch):
+    """Each group member touches its own file (ADR-0005 dec 7): a member that stopped consuming leaves its
+    partitions unread, and the check sees it though the others are fresh."""
+    hb = tmp_path / "hb"
+    monkeypatch.setattr(healthcheck.config, "HEARTBEAT_FILE", str(hb))
+    monkeypatch.setattr(healthcheck.config, "HEARTBEAT_MAX_AGE_SECONDS", 120.0)
+    monkeypatch.setattr(healthcheck.config, "ALERT_DETECTOR_WORKERS", 3)
+    files = [healthcheck.member_heartbeat(str(hb), m) for m in range(3)]
+    assert len(set(files)) == 3
+    for f in files[:2]:
+        open(f, "a").close()
+    assert healthcheck.main() == 1          # the third member never started
+    open(files[2], "a").close()
+    assert healthcheck.main() == 0
+    old = time.time() - 300
+    os.utime(files[1], (old, old))
+    assert healthcheck.main() == 1          # the second stopped polling
+
+
+class _Member:
+    def __init__(self, alive=True):
+        self.name, self.exitcode, self.alive = "member-1", None, alive
+
+    def is_alive(self):
+        return self.alive
+
+
+def test_the_first_member_stops_when_another_exits():
+    """A member that exits leaves its partitions to a rebalance among fewer members than the evaluation
+    chose: the first member's loops end, and the worker is restarted whole."""
+    from main import watch_members
+    member = _Member()
+
+    async def go():
+        task = asyncio.create_task(watch_members([member], interval=0.01))
+        await asyncio.sleep(0.05)
+        assert not task.done()
+        member.alive, member.exitcode = False, 1
+        await asyncio.wait_for(task, timeout=5)
+
+    with pytest.raises(RuntimeError, match="member-1 exited with 1"):
+        asyncio.run(go())
+
+
+def test_a_member_stops_when_the_first_exits(monkeypatch):
+    from main import watch_members
+    import main
+    monkeypatch.setattr(main.os, "getppid", lambda: 1)  # re-parented: the first member is gone
+    with pytest.raises(RuntimeError, match="the first member exited"):
+        asyncio.run(asyncio.wait_for(watch_members([], parent=4242, interval=0.01), timeout=5))
+
+
+def test_no_members_is_refused():
+    from main import serve
+    assert serve(0) == 1
