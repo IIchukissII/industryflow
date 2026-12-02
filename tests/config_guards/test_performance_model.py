@@ -174,6 +174,12 @@ def test_a_host_outside_the_checked_resources_is_an_extrapolation():
     assert not pm.extrapolated(m, pm.Host(4), 500, _edge(m, 5.5))
 
 
+def test_processes_past_the_checked_count_are_an_extrapolation():
+    m = model(checked__processes={"W": 2})
+    assert not pm.extrapolated(m, pm.Host(4), 500, pm.allotment(m, {"W": 2}, pm.Host(4)))
+    assert pm.extrapolated(m, pm.Host(4), 500, pm.allotment(m, {"W": 3}, pm.Host(4)))
+
+
 def _edge(m, keepalive):
     a = pm.allotment(m, {"W": 1}, pm.Host(4))
     a["edge"].keepalive_s = keepalive

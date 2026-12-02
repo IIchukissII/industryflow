@@ -837,8 +837,13 @@ def gradient(model: dict, host: Host, point: Evaluation, sessions_for=None) -> d
 
 def extrapolated(model: dict, host: Host, rate: int, allot: dict | None = None) -> bool:
     """Whether a prediction lies outside what the model was checked over (dec 6): the processors, the rate,
-    and the new connections per second the edge takes when the fleet opens one per reading."""
+    the new connections per second the edge takes when the fleet opens one per reading, and each part's
+    processes past the count it was checked at."""
     c = model["checked"]
     new = rate * (new_connection_share(model, allot) if allot else 0.0)
+    counts = c.get("processes", {})
+    past = allot is not None and any(
+        k in allot and allot[k].processes > int(counts.get(p["var"], allot[k].processes))
+        for k, p in model["parts"].items() if "var" in p)
     return not (c["processors_min"] <= host.processors <= c["processors_max"] and rate <= c["rate_max"]
-                and new <= c["new_connections_max"])
+                and new <= c["new_connections_max"]) or past
