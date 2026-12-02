@@ -457,8 +457,10 @@ def chart_resources(need: dict, env: pathlib.Path | None = None) -> dict:
         "heaps": heaps(need, {n: r for n, (r, _) in services.items()}, reserve_mib(need)),
         "notebookGuarantees": {p: f"{mib}Mi" for p, mib in guarantees(need).items()},
         # A pod's processes at the reference rate: a cluster's ingest capacity is not derived (ADR-0050
-        # Deferred), and it carries more with more pods.
-        "processes": processes(need, int(need["reference"]["readings_per_second"])),
+        # Deferred), and it carries more with more pods. The ingest path's and the stream's consumers' are
+        # the evaluated point's (ADR-0051 dec 3, ADR-0005 dec 7).
+        "processes": {**processes(need, int(need["reference"]["readings_per_second"])),
+                      **point.states["processes"]},
         # A pod's share of the readings in flight, and what one pod adds to the ingress controller's
         # connections, descriptors and kept-alive upstream connections: the reference deployment's
         # evaluated allotment, as a pod carries the reference rate (ADR-0052 dec 5).

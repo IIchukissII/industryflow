@@ -5,7 +5,9 @@
 # 60 to 98 MiB), every container's cgroup each 2 s, the ingestion service's own request times, the detector's
 # lag each 5 s; the admission runs of 2026-12-01 (bounds 25 to 250 in flight, 1050 readings/s offered);
 # sweep 8 (2026-12-01: the edge at 0.25 to 4 processors, clients keeping their connections or opening one per
-# reading, 150 to 750 readings/s; the edge's memory and connections each second).
+# reading, 150 to 750 readings/s; the edge's memory and connections each second); sweep 9 (2026-12-02: 1 to
+# 3 alert worker members on a three-partition topic, 450 to 900 readings/s, 64 sensors; the host's own
+# processor time outside the containers each run).
 # Processor and contention from sweep 7, checked on sweep 6; latency and the detector's wait fitted on two of
 # the three processor counts and checked on the third, each way.
 # Each part's memory at the reference rate is the resource budget's (deploy/host-memory.toml, ADR-0050);
@@ -32,7 +34,11 @@
 # [checked]    the resources and rates the model was checked over (dec 6); new_connections_max, the new
 #              connections per second the edge was checked at on a host it was not fitted on (its stage
 #              was fitted on sweep 8 and is not checked yet: a fleet that opens connections is an
-#              extrapolation).
+#              extrapolation). [checked.processes]: the most processes of each count the model was checked
+#              at. The alert worker's members were measured at 1 to 3 (sweep 9): past one member's rate the
+#              4-processor host had no processor free (0.01 idle, the probes taking 0.66), and 2 or 3 members
+#              carried what one did (620 to 700 readings/s) while the model gave them processor time the host
+#              did not; a count past 1 is an extrapolation.
 # [parts.<p>]  services: the budget's services the part is. rest, work: essential processor time at rest
 #              and per reading, in processors of the reference host; rest_per_process: each process beyond
 #              the first; rest_per_ingest_process: each ingest process it serves; over: the share of the
@@ -96,7 +102,11 @@ processors_min = 2
 processors_max = 4
 rate_max = 1050
 new_connections_max = 0
-measured = 2026-12-01
+measured = 2026-12-02
+
+[checked.processes]
+INGESTION_WORKERS = 3
+ALERT_DETECTOR_WORKERS = 1
 
 [parts.ingestion-edge]
 services = ["ingestion-edge"]
@@ -160,14 +170,19 @@ measured = 2026-12-01
 
 [parts.alert-service-detector]
 services = ["alert-service-detector"]
+var = "ALERT_DETECTOR_WORKERS"
 per_process = 1.0
 rest = 0.125
+rest_per_process = 0.059
+connections_role = "alert_service_user"
+connections_first = 5
+connections_per_process = 2
 work = 0.000657
 wait_s = 0.0006
 over = 0.044
 stall_base = 0.14
 stall_scale = 1.69
-measured = 2026-12-01
+measured = 2026-12-02
 
 [parts.rest-of-platform]
 services = []

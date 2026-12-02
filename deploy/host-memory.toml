@@ -38,7 +38,8 @@
 #   It runs as many processes as the larger, the first scaled to the deployment's ingest capacity, fills
 #   with the headroom, at least one; var carries the count. measured_processes: the count its need was
 #   measured with; resident_per_process_mib and cold_per_process_mib, what each process beyond it holds
-#   (measured with one and with two processes, 2026-11-29), so a count the performance model chooses
+#   (the ingestion service with one and two processes, 2026-11-29; the alert worker with one to three
+#   members at 450 readings/s, each after memory.reclaim, 2026-12-02), so a count the performance model chooses
 #   (ADR-0051) has its memory; a count beyond the measured ones is an extrapolation.
 # profile: the Compose profile a service runs under, as docker-compose.yml names it; it holds the host's
 #   memory only where COMPOSE_PROFILES names the profile.
@@ -219,6 +220,15 @@ probe_mib = 7
 resident_mib = 33
 cold_mib = 61
 probe = "python"
+
+[services.alert-service-detector.processes]
+var = "ALERT_DETECTOR_WORKERS"
+cpu_at_reference = 0.55
+cpu_on_journeys = 0.034
+measured_processes = 1
+resident_per_process_mib = 10
+cold_per_process_mib = 51
+measured = 2026-12-02
 
 [services.ml-service-api]
 resident_mib = 352

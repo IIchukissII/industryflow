@@ -1,0 +1,204 @@
+# SPDX-FileCopyrightText: 2026 The IndustryFlow contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+{{- /*
+  ADR-0005 dec 8: the readings topic holds at least as many partitions as the alert worker's members, and
+  its count is raised only at an upgrade, ingest paused and every reader drained.
+
+  One Job per release revision (as db-migrate) creates the topic with them, or raises it to them once
+  drained; the ingestion and alert-worker pods' topic-ready init containers hold them until it has. On an
+  upgrade that raises, the pre-upgrade hook pauses ingest first: it records the ingestion service's
+  replicas, scales it to zero and waits until no pod of it is left, so the topic's end offsets stay put
+  while the running alert worker drains it; the post-upgrade hook, which also runs after a rollback,
+  scales it back to its declared replicas. An upgrade that raises nothing pauses nothing. The
+  ServiceAccount and its Role stay between upgrades: the later hook needs them.
+*/}}
+{{- $fullname := include "industryflow.fullname" . }}
+{{- $ingest := index .Values.apps "ingestion-service" }}
+{{- $detector := index .Values.apps "alert-service-detector" }}
+{{- if and $detector.enabled $ingest.enabled }}
+{{- $sa := printf "%s-ingest-pause" $fullname }}
+{{- $deployment := printf "%s-ingestion-service" $fullname }}
+{{- $se := .Values.dbMigrations.streamEngines }}
+{{- /* Its declared replicas: an autoscaled service's least, from which the autoscaler grows it again. */}}
+{{- $declared := $ingest.replicas | default 1 }}
+{{- if and $ingest.hpa $ingest.hpa.enabled }}{{- $declared = $ingest.hpa.minReplicas }}{{- end }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $fullname }}-topic-partitions-{{ .Release.Revision }}
+  labels:
+    {{- include "industryflow.labels" . | nindent 4 }}
+    app.kubernetes.io/name: topic-partitions
+spec:
+  backoffLimit: 1
+  ttlSecondsAfterFinished: {{ .Values.dbMigrations.ttlSecondsAfterFinished }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: topic-partitions
+        app.kubernetes.io/instance: {{ .Release.Name }}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if .Values.securityContext.enabled }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ .Values.securityContext.runAsUser }}
+        runAsGroup: {{ .Values.securityContext.runAsGroup }}
+        seccompProfile:
+          type: RuntimeDefault
+      {{- end }}
+      containers:
+        {{- include "industryflow.topicPartitionsContainer" (dict "ctx" . "name" "topic-partitions") | nindent 8 }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $sa }}
+  labels:
+    {{- include "industryflow.labels" . | nindent 4 }}
+    app.kubernetes.io/name: ingest-pause
+  annotations:
+    helm.sh/hook: pre-upgrade,post-upgrade,post-rollback
+    helm.sh/hook-weight: "-10"
+    helm.sh/hook-delete-policy: before-hook-creation
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $sa }}
+  labels:
+    {{- include "industryflow.labels" . | nindent 4 }}
+    app.kubernetes.io/name: ingest-pause
+  annotations:
+    helm.sh/hook: pre-upgrade,post-upgrade,post-rollback
+    helm.sh/hook-weight: "-10"
+    helm.sh/hook-delete-policy: before-hook-creation
+rules:
+  # Only the ingestion service's Deployment may be read and scaled.
+  - apiGroups: ["apps"]
+    resources: ["deployments", "deployments/scale"]
+    resourceNames: [{{ $deployment | quote }}]
+    verbs: ["get", "patch", "update"]
+  # Waiting for its pods to be gone needs a list, which cannot be narrowed by name.
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $sa }}
+  labels:
+    {{- include "industryflow.labels" . | nindent 4 }}
+    app.kubernetes.io/name: ingest-pause
+  annotations:
+    helm.sh/hook: pre-upgrade,post-upgrade,post-rollback
+    helm.sh/hook-weight: "-10"
+    helm.sh/hook-delete-policy: before-hook-creation
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $sa }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $sa }}
+{{- range $phase := list "pause" "resume" }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $fullname }}-ingest-{{ $phase }}
+  labels:
+    {{- include "industryflow.labels" $ | nindent 4 }}
+    app.kubernetes.io/name: ingest-{{ $phase }}
+  annotations:
+    helm.sh/hook: {{ if eq $phase "pause" }}pre-upgrade{{ else }}post-upgrade,post-rollback{{ end }}
+    helm.sh/hook-weight: {{ if eq $phase "pause" }}"-4"{{ else }}"0"{{ end }}
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 1
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: ingest-{{ $phase }}
+        app.kubernetes.io/instance: {{ $.Release.Name }}
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ $sa }}
+      {{- with $.Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if $.Values.securityContext.enabled }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ $.Values.securityContext.runAsUser }}
+        runAsGroup: {{ $.Values.securityContext.runAsGroup }}
+        seccompProfile:
+          type: RuntimeDefault
+      {{- end }}
+      {{- if eq $phase "pause" }}
+      initContainers:
+        {{- /* Whether this revision raises the topic's partitions, from the revision's own count. */}}
+        {{- include "industryflow.topicPartitionsContainer" (dict "ctx" $ "name" "due" "due" true) | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: ingest-{{ $phase }}
+          image: {{ $se.image | quote }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: { cpu: 25m, memory: 32Mi }
+            limits: { cpu: 200m, memory: 128Mi }
+          env:
+            # kubectl keeps its cache here, so the root FS stays read-only.
+            - { name: HOME, value: /tmp }
+          command: ["/bin/sh", "-euc"]
+          args:
+            - |
+              {{- if eq $phase "pause" }}
+              due="$(cat /work/due)"
+              echo "the readings topic: $due"
+              [ "$due" = raise ] || exit 0
+              # Only NotFound counts as absent: a first install has nothing to pause.
+              found="$(kubectl get deployment {{ $deployment }} --ignore-not-found -o name)"
+              [ -n "$found" ] || { echo "no ingestion service deployed yet"; exit 0; }
+              kubectl scale "$found" --replicas=0
+              deadline=$(( $(date +%s) + {{ $se.stopTimeoutSeconds }} ))
+              selector='app.kubernetes.io/instance={{ $.Release.Name }},app.kubernetes.io/name=ingestion-service'
+              while [ -n "$(kubectl get pods -l "$selector" -o name)" ]; do
+                if [ "$(date +%s)" -ge "$deadline" ]; then
+                  echo "ingestion still running after {{ $se.stopTimeoutSeconds }}s; the upgrade stops here" >&2
+                  kubectl scale "$found" --replicas={{ $declared }} || true
+                  exit 1
+                fi
+                sleep 2
+              done
+              echo "ingest paused for the raise"
+              {{- else }}
+              kubectl scale deployment/{{ $deployment }} --replicas={{ $declared }}
+              {{- end }}
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+            {{- if eq $phase "pause" }}
+            - { name: work, mountPath: /work }
+            {{- end }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        {{- if eq $phase "pause" }}
+        - name: work
+          emptyDir: {}
+        {{- end }}
+{{- end }}
+{{- end }}

@@ -822,6 +822,10 @@ services:
         # not-yet-ready broker on a recreate. (The producer also retries bootstrap as a
         # belt-and-suspenders for k8s, where there is no depends_on.)
         condition: service_healthy
+      # The readings topic exists with its partitions before the first reading is written to it, so
+      # auto-creation never gives it the broker's default count (ADR-0005 dec 8).
+      topic-partitions:
+        condition: service_completed_successfully
     # Only the edge reaches it, and it reaches only Kafka and the quota count (ADR-0002 dec 3). Not
     # on industryflow-network, where every other container could bypass the edge.
     networks:
@@ -940,13 +944,34 @@ services:
   # ==========================================================================
   # ALERT SERVICE - Worker (Detection Engine)
   # ==========================================================================
-  alert-service-detector:
-    build:
+  # The readings topic with at least as many partitions as the detector's members (ADR-0005 dec 8):
+  # created with them, or raised to them once ingest is paused and every reader has drained it
+  # (scripts/box-deploy.sh pauses it at an upgrade that raises); it refuses a raise it cannot drain.
+  topic-partitions:
+    image: industryflow-alert-service-detector
+    build: &alert-detector-build
       context: ./services/alert_service
       dockerfile: worker/Dockerfile
       additional_contexts:
         contracts: ./libs/industryflow_contracts
       args: *revision-arg
+    container_name: industryflow-topic-partitions
+    command: ["python", "topic_partitions.py"]
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS}
+      KAFKA_TOPIC_SENSOR_DATA: ${KAFKA_TOPIC_SENSOR_DATA}
+      KAFKA_GROUP_ID: ${KAFKA_GROUP_ID}
+      ALERT_DETECTOR_WORKERS: ${ALERT_DETECTOR_WORKERS:?run scripts/host-memory.py}
+    depends_on:
+      kafka:
+        condition: service_healthy
+    networks:
+      - industryflow-network
+    restart: "no"
+
+  alert-service-detector:
+    image: industryflow-alert-service-detector
+    build: *alert-detector-build
     container_name: industryflow-alert-service-detector
     environment:
       <<: *db-tls-env
@@ -958,6 +983,8 @@ services:
       KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS}
       KAFKA_TOPIC_SENSOR_DATA: ${KAFKA_TOPIC_SENSOR_DATA}
       KAFKA_GROUP_ID: ${KAFKA_GROUP_ID}
+      # The group's members it runs, each a process (ADR-0005 dec 7): the evaluation's count.
+      ALERT_DETECTOR_WORKERS: ${ALERT_DETECTOR_WORKERS:?run scripts/host-memory.py}
       # Latest-value snapshot the ML rules read; the worker refuses to start without it.
       REDIS_URL: redis://redis:6379/0
       RULE_RELOAD_INTERVAL: ${RULE_RELOAD_INTERVAL:-60}
@@ -988,6 +1015,9 @@ services:
       # so starting it before the broker accepts connections only buys a startup restart loop.
       kafka:
         condition: service_healthy
+      # Its members own whole partitions: the topic holds at least as many (ADR-0005 dec 8).
+      topic-partitions:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
     volumes:

@@ -48,6 +48,9 @@ class AlertServiceConfig:
     KAFKA_BOOTSTRAP_SERVERS = os.getenv('KAFKA_BOOTSTRAP_SERVERS')
     KAFKA_TOPIC_SENSOR_DATA = os.getenv('KAFKA_TOPIC_SENSOR_DATA')
     KAFKA_GROUP_ID = os.getenv('KAFKA_GROUP_ID')
+    # The group's members this worker runs, each a process owning whole partitions of the readings
+    # topic: the count the deployment's evaluation chooses (ADR-0005 dec 7, ADR-0051 dec 3).
+    ALERT_DETECTOR_WORKERS = int(os.getenv('ALERT_DETECTOR_WORKERS') or 0)
 
     # At-least-once handling (ADR-0005 dec 3). A reading that fails for an unknown reason is retried
     # KAFKA_MAX_RETRIES times, then dead-lettered; a malformed one is dead-lettered at once; an
@@ -148,6 +151,7 @@ class AlertServiceConfig:
         'KAFKA_TOPIC_SENSOR_DATA',
         'KAFKA_GROUP_ID',
         'REDIS_URL',
+        'ALERT_DETECTOR_WORKERS',
     )
 
     # Settings that no longer exist. One still set would be silently ignored, telling its author a
@@ -180,6 +184,12 @@ class AlertServiceConfig:
             sys.exit(1)
         
         logger.info(f"Configuration validated: {self.ALERT_SERVICE_DB_USER}@{self.TIMESCALEDB_HOST}")
+
+
+def member_heartbeat(path: str, member: int) -> str:
+    """Each group member's liveness file (ADR-0005 dec 7): the first member's the configured one, every
+    other's it with its number, so the health check sees each consumer loop."""
+    return path if member == 0 else f"{path}.{member}"
 
 
 config = AlertServiceConfig()

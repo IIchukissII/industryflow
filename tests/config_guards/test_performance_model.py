@@ -174,6 +174,12 @@ def test_a_host_outside_the_checked_resources_is_an_extrapolation():
     assert not pm.extrapolated(m, pm.Host(4), 500, _edge(m, 5.5))
 
 
+def test_processes_past_the_checked_count_are_an_extrapolation():
+    m = model(checked__processes={"W": 2})
+    assert not pm.extrapolated(m, pm.Host(4), 500, pm.allotment(m, {"W": 2}, pm.Host(4)))
+    assert pm.extrapolated(m, pm.Host(4), 500, pm.allotment(m, {"W": 3}, pm.Host(4)))
+
+
 def _edge(m, keepalive):
     a = pm.allotment(m, {"W": 1}, pm.Host(4))
     a["edge"].keepalive_s = keepalive
@@ -265,3 +271,28 @@ def test_no_capacity_above_the_rate_the_need_was_measured_at():
     h = pm.Host(16, 1.0, 1 << 20, 4096)
     rate, why, _ = pm.sized_capacity(m, h, {"W": 2}, 1.5, 1)
     assert rate == m["reference_rate"] and why == pm.MEASURED
+
+
+def test_a_part_runs_no_more_processes_than_its_role_s_connections_hold():
+    """A part whose processes each open a database pool (the alert worker's members, ADR-0005 dec 7) is
+    tried at no more processes than its role's CONNECTION LIMIT holds: the first process's pool and each
+    other's, as the worker sizes them."""
+    m = copy.deepcopy(MODEL)
+    m["parts"]["stream"].update({"var": "D", "processes_max": 2})
+    counts = {c["D"] for c in pm.candidates(m, 4)}
+    assert counts == {1, 2}
+    assert {c["W"] for c in pm.candidates(m, 4)} == {1, 2, 3, 4}
+
+
+def test_the_alert_worker_s_pools_are_the_model_s():
+    """The connections the model counts per member are the pools the worker opens (one home each: the
+    worker's sizes, held here to the model's parameters)."""
+    import re
+    model = pm.load()
+    detector = model["parts"]["alert-service-detector"]
+    main = (ROOT / "services" / "alert_service" / "worker" / "main.py").read_text()
+    first = int(re.search(r"^FIRST_MEMBER_CONNECTIONS = (\d+)$", main, re.M)[1])
+    other = int(re.search(r"^MEMBER_CONNECTIONS = (\d+)$", main, re.M)[1])
+    assert (first, other) == (int(detector["connections_first"]), int(detector["connections_per_process"]))
+    limit = pm.role_limit(detector["connections_role"])
+    assert first + other * (int(detector["processes_max"]) - 1) <= limit

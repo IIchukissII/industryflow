@@ -54,6 +54,7 @@ import json
 import math
 import multiprocessing
 import pathlib
+import re
 import time
 import tomllib
 from dataclasses import dataclass, field
@@ -65,6 +66,20 @@ SETTLE = 240        # steps to a steady state
 
 
 BUDGET = ROOT / "deploy" / "host-memory.toml"
+# The database's init scripts, which set each role's connection limit: a part whose processes each open a
+# pool of their own runs no more of them than its role's limit holds.
+DB_INIT = ROOT / "infrastructure" / "timescaledb" / "init-scripts"
+
+
+def role_limit(role: str, init: pathlib.Path = DB_INIT) -> int:
+    """A role's CONNECTION LIMIT, as the last init script to set it leaves it (they run in name order)."""
+    found = None
+    for script in sorted(init.iterdir()):
+        for n in re.findall(rf"ALTER ROLE {role} CONNECTION LIMIT (\d+)", script.read_text()):
+            found = int(n)
+    if found is None:
+        raise ValueError(f"no init script sets {role}'s CONNECTION LIMIT")
+    return found
 
 
 def load(path: pathlib.Path = MODEL, budget: pathlib.Path = BUDGET) -> dict:
@@ -81,6 +96,10 @@ def load(path: pathlib.Path = MODEL, budget: pathlib.Path = BUDGET) -> dict:
         p["cold_mib"] = sum(float(s["cold_mib"]) for s in held)
         # Its processor weight: each of its services' share (a container's default 1024), in containers.
         p.setdefault("weight", len(services) * float(p.get("cpu_shares", 1024)) / 1024)
+        if "connections_role" in p:
+            # The first process's pool and each other's within the role's limit.
+            room = role_limit(p["connections_role"]) - int(p["connections_first"])
+            p["processes_max"] = 1 + max(0, room) // int(p["connections_per_process"])
         procs = [s["processes"] for s in held if "processes" in s]
         if procs:
             p["measured_processes"] = int(procs[0]["measured_processes"])
@@ -558,14 +577,15 @@ def judge(model: dict, states: list[State], *, refusals_allowed: bool = False) -
 
 
 def capacity(model: dict, host: Host, allot: dict) -> tuple[int, str]:
-    """The highest rate the allotment carries within the pass criteria, and the part that stops it above."""
-    lo, hi = 0.0, 1.0
-    while judge(model, run(model, host, allot, hi)).ok and hi < 1e6:
+    """The highest whole rate the allotment carries within the pass criteria, and the part that stops it
+    one reading per second above."""
+    lo, hi = 0, 1
+    while judge(model, run(model, host, allot, hi)).ok and hi < 1_000_000:
         lo, hi = hi, hi * 2
-    for _ in range(14):
-        mid = (lo + hi) / 2
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
         lo, hi = (mid, hi) if judge(model, run(model, host, allot, mid)).ok else (lo, mid)
-    return int(lo), judge(model, run(model, host, allot, hi)).bound
+    return lo, judge(model, run(model, host, allot, hi)).bound
 
 
 # --- the evaluation (dec 3, 5, 7) ------------------------------------------------------------------------
@@ -656,9 +676,6 @@ def edge_ceiling(model: dict, host: Host, allot: dict, cores: float | None = Non
     return min(cores or host.processors, host.processors) * host.speed / edge_per_reading(model, allot)
 
 
-EDGE_WEIGHTS = (8.0, 4.0, 2.0, 1.0, 0.5, 0.25, 0.125, 0.0625)
-
-
 EDGE_WEIGHTS = (0.0625, 0.125, 0.25, 0.5, 1.0, 2.0, 4.0, 8.0)
 
 
@@ -681,16 +698,23 @@ def edge_weight(model: dict, host: Host, allot: dict, rate: int, overload: float
     return kept[-1] if kept else EDGE_WEIGHTS[0]
 
 
-def sized_capacity(model: dict, host: Host, procs: dict, keepalive: float, retry: int,
-                   rate: int | None = None) -> tuple[int, str, dict | None]:
-    """The rate these process counts carry with the edge keeping connections ``keepalive`` seconds, once
-    their allotments are sized from their states, the part that bounds it, and the allotments; with
-    ``rate``, the allotments sized to admit that rate instead of the most they carry. Never above the
-    rate the platform's need was measured at: above it the need is not known (ADR-0050 Deferred)."""
+def unsized(model: dict, host: Host, procs: dict, keepalive: float, retry: int) -> tuple[dict, int, str]:
+    """The allotments of these process counts before they are sized, the rate they carry and the part that
+    bounds it."""
     base = allotment(model, procs, host)
     base[model["ingest"]["edge"]].keepalive_s = keepalive
     base[model["ingest"]["part"]].retry_after_s = retry
-    top, why = capacity(model, host, base)
+    return (base, *capacity(model, host, base))
+
+
+def sized_capacity(model: dict, host: Host, procs: dict, keepalive: float, retry: int,
+                   rate: int | None = None, start: tuple | None = None) -> tuple[int, str, dict | None]:
+    """The rate these process counts carry with the edge keeping connections ``keepalive`` seconds, once
+    their allotments are sized from their states, the part that bounds it, and the allotments; with
+    ``rate``, the allotments sized to admit that rate instead of the most they carry. Never above the
+    rate the platform's need was measured at: above it the need is not known (ADR-0050 Deferred).
+    ``start``: their ``unsized`` allotments and rate, when known."""
+    base, top, why = start or unsized(model, host, procs, keepalive, retry)
     if top <= 0:
         return 0, "", None
     measured = int(model["reference_rate"])
@@ -698,18 +722,24 @@ def sized_capacity(model: dict, host: Host, procs: dict, keepalive: float, retry
         top, why = measured, MEASURED
     target = min(top, rate) if rate else top
     sized = size(model, host, base, target)
-    carried, bound = capacity(model, host, sized)
-    if carried >= target:
-        return target, (why if target == top else bound), sized
-    return carried, bound, sized
+    # Sized for the target, the allotments carry it, or the most below it they do.
+    if judge(model, run(model, host, sized, target)).ok:
+        return target, (why if target == top else judge(model, run(model, host, sized, target + 1)).bound), sized
+    return (*capacity(model, host, sized), sized)
 
 
 MEASURED = "the platform's measured need (its reference rate, ADR-0050 Deferred)"
 
 
 def candidates(model: dict, processors: int) -> list[dict]:
-    vars_ = sorted({p["var"] for p in model["parts"].values() if p.get("var")})
-    return [dict(zip(vars_, combo)) for combo in itertools.product(range(1, processors + 1), repeat=len(vars_))]
+    """Every process count of every process-run part, from one to the processors (no more than the part's
+    ``processes_max``)."""
+    most = {}
+    for p in model["parts"].values():
+        if p.get("var"):
+            most[p["var"]] = min(processors, int(p.get("processes_max", processors)))
+    vars_ = sorted(most)
+    return [dict(zip(vars_, combo)) for combo in itertools.product(*(range(1, most[v] + 1) for v in vars_))]
 
 
 def evaluate(model: dict, host: Host, sessions_for, objective: str = "rate") -> tuple[Evaluation, list]:
@@ -720,12 +750,14 @@ def evaluate(model: dict, host: Host, sessions_for, objective: str = "rate") -> 
     for procs in candidates(model, host.processors):
         for retry in retry_intervals(model):
             for keepalive in keepalives(model, retry):
-                rate, why, sized = sized_capacity(model, host, procs, keepalive, retry)
+                start = unsized(model, host, procs, keepalive, retry)
+                rate, why, sized = sized_capacity(model, host, procs, keepalive, retry, start=start)
                 if rate <= 0:
                     continue
                 n = sessions_for(procs, sized)
                 if n < 1:
-                    rate, why, sized, n = _fitting(model, host, procs, keepalive, retry, rate, sessions_for)
+                    rate, why, sized, n = _fitting(model, host, procs, keepalive, retry, rate, sessions_for,
+                                                   start)
                 if n >= 1:
                     points.append(Evaluation(rate, n, sized, why, states={
                         "processes": procs, "keepalive": keepalive, "retry_after": retry}))
@@ -739,13 +771,14 @@ def evaluate(model: dict, host: Host, sessions_for, objective: str = "rate") -> 
     return choose(front, objective), front
 
 
-def _fitting(model: dict, host: Host, procs: dict, keepalive: float, retry: int, top: int, sessions_for):
+def _fitting(model: dict, host: Host, procs: dict, keepalive: float, retry: int, top: int, sessions_for,
+             start: tuple | None = None):
     """When the states at ``top`` leave no room for one session: the highest rate below it whose states do,
     the clean refusals past it falling with it, by bisection; the rate 0 when none does."""
     lo, hi, best = 0, top, (0, "", None, 0)
     while hi - lo > max(1, top // 100):
         mid = (lo + hi) // 2
-        carried, _, sized = sized_capacity(model, host, procs, keepalive, retry, rate=mid)
+        carried, _, sized = sized_capacity(model, host, procs, keepalive, retry, rate=mid, start=start)
         n = sessions_for(procs, sized) if sized else 0
         if n >= 1:
             lo, best = mid, (carried, "memory: one notebook session", sized, n)
@@ -786,10 +819,11 @@ def gradient(model: dict, host: Host, point: Evaluation, sessions_for=None) -> d
     procs, keepalive, retry = point.states["processes"], point.states["keepalive"], point.states["retry_after"]
 
     def rate(h: Host, p: dict) -> int:
-        top, _, sized = sized_capacity(model, h, p, keepalive, retry)
+        start = unsized(model, h, p, keepalive, retry)
+        top, _, sized = sized_capacity(model, h, p, keepalive, retry, start=start)
         if sessions_for is None or top <= 0 or sessions_for(p, sized, h) >= 1:
             return top
-        return _fitting(model, h, p, keepalive, retry, top, lambda q, a: sessions_for(q, a, h))[0]
+        return _fitting(model, h, p, keepalive, retry, top, lambda q, a: sessions_for(q, a, h), start)[0]
 
     more = Host(host.processors + 1, host.speed, host.memory_mib, host.swap_mib)
     out = {"processor": rate(more, procs) - base}
@@ -803,8 +837,13 @@ def gradient(model: dict, host: Host, point: Evaluation, sessions_for=None) -> d
 
 def extrapolated(model: dict, host: Host, rate: int, allot: dict | None = None) -> bool:
     """Whether a prediction lies outside what the model was checked over (dec 6): the processors, the rate,
-    and the new connections per second the edge takes when the fleet opens one per reading."""
+    the new connections per second the edge takes when the fleet opens one per reading, and each part's
+    processes past the count it was checked at."""
     c = model["checked"]
     new = rate * (new_connection_share(model, allot) if allot else 0.0)
+    counts = c.get("processes", {})
+    past = allot is not None and any(
+        k in allot and allot[k].processes > int(counts.get(p["var"], allot[k].processes))
+        for k, p in model["parts"].items() if "var" in p)
     return not (c["processors_min"] <= host.processors <= c["processors_max"] and rate <= c["rate_max"]
-                and new <= c["new_connections_max"])
+                and new <= c["new_connections_max"]) or past

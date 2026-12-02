@@ -88,12 +88,19 @@ spec:
         seccompProfile:
           type: RuntimeDefault
       {{- end }}
-      {{- if $usesDb }}
-      {{- /* ADR-0034 dec 10: start only once the ledger is current, checked as this app's own role
-             (<PREFIX>_DB_USER in config, <PREFIX>_DB_PASSWORD in its scoped Secret). */}}
-      {{- $dbUserKey := printf "%s_DB_USER" (trimSuffix "_DB_PASSWORD" $dbKey) }}
+      {{- if or $usesDb $app.topicReady }}
       initContainers:
+        {{- if $usesDb }}
+        {{- /* ADR-0034 dec 10: start only once the ledger is current, checked as this app's own role
+               (<PREFIX>_DB_USER in config, <PREFIX>_DB_PASSWORD in its scoped Secret). */}}
+        {{- $dbUserKey := printf "%s_DB_USER" (trimSuffix "_DB_PASSWORD" $dbKey) }}
         {{- include "industryflow.schemaReadyInitContainer" (dict "ctx" $root "user" (required (printf "config.%s is required for apps.%s" $dbUserKey $name) (index $root.Values.config $dbUserKey)) "workload" $name "passwordKey" $dbKey) | nindent 8 }}
+        {{- end }}
+        {{- if $app.topicReady }}
+        {{- /* apps.<name>.topicReady: start only once the readings topic holds the alert worker's
+               members' partitions (ADR-0005 dec 8, job-topic-partitions.yaml). */}}
+        {{- include "industryflow.topicPartitionsContainer" (dict "ctx" $root "name" "topic-ready" "args" (list "--ready")) | nindent 8 }}
+        {{- end }}
       {{- end }}
       containers:
         - name: {{ $name }}
