@@ -108,12 +108,12 @@ docker compose up --no-deps --exit-code-from db-migrate db-migrate
 echo "== partitions"
 # The readings topic's partitions for the new count of the detector's members (ADR-0005 dec 8): a raise
 # waits, ingest paused, for every reader to drain it; the running detector keeps consuming meanwhile.
-due="$(docker compose run --rm --no-deps topic-partitions python topic_partitions.py --due)"
+due="$(docker compose run -T --rm --no-deps topic-partitions python topic_partitions.py --due)"
 echo "$due"
 if [ "$due" = raise ]; then
     ingest_down=1
     docker compose stop "${INGEST[@]}"
-    docker compose run --rm --no-deps topic-partitions
+    docker compose run -T --rm --no-deps topic-partitions
 fi
 echo "== up"
 # --remove-orphans: a service the checkout no longer defines stops with the upgrade, not after it.

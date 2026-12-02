@@ -367,14 +367,17 @@ limits:
 {{/*
 The readings topic's partitions (ADR-0005 dec 8), as a container of the alert worker's image running
 topic_partitions.py with `.args`: its broker and topic from the shared config, and the members the worker
-runs, its process count (measuredResources.processes) in each replica (an autoscaled worker's most). With
-`.due`, it writes "raise" or "none" to /work/due for the container after it.
+runs, its process count (measuredResources.processes) in its one replica. With `.due`, it writes "raise" or
+"none" to /work/due for the container after it.
 */}}
 {{- define "industryflow.topicPartitionsContainer" -}}
 {{- $ctx := .ctx -}}
 {{- $app := index $ctx.Values.apps "alert-service-detector" -}}
-{{- $replicas := $app.replicas | default 1 -}}
-{{- if and $app.hpa $app.hpa.enabled }}{{- $replicas = $app.hpa.maxReplicas }}{{- end -}}
+{{- /* Its members are the one replica's processes: the loops that act on every tenant at once run in its
+       first member alone (ADR-0005 dec 7). */ -}}
+{{- if or (gt (int ($app.replicas | default 1)) 1) (and $app.hpa $app.hpa.enabled) -}}
+{{- fail "apps.alert-service-detector runs one replica: its group members are its processes (measuredResources.processes, ADR-0005 dec 7)" -}}
+{{- end -}}
 - name: {{ .name }}
   image: {{ include "industryflow.image" (dict "registry" $ctx.Values.image.registry "image" $app.image "tag" $ctx.Values.image.tag "digest" $app.digest) | quote }}
   imagePullPolicy: {{ $ctx.Values.image.pullPolicy }}
@@ -389,8 +392,6 @@ runs, its process count (measuredResources.processes) in each replica (an autosc
   env:
     - name: ALERT_DETECTOR_WORKERS
       value: {{ required "measuredResources.processes has no ALERT_DETECTOR_WORKERS: run scripts/host-memory.py --helm" $ctx.Values.measuredResources.processes.ALERT_DETECTOR_WORKERS | quote }}
-    - name: ALERT_DETECTOR_REPLICAS
-      value: {{ $replicas | quote }}
   {{- if .due }}
   volumeMounts:
     - { name: work, mountPath: /work }

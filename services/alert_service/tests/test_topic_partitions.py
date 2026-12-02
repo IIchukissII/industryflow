@@ -120,8 +120,8 @@ def test_ready_waits_for_the_count():
     assert sleeps, "ready returned before the topic held the members' partitions"
 
 
-def test_the_members_are_every_replica_s(monkeypatch):
-    """The count the job holds the topic to is every member of every replica."""
+def test_the_members_are_the_worker_s_processes(monkeypatch):
+    """The count the job holds the topic to is the worker's members, its processes."""
     seen = {}
 
     async def ensure(kafka, topic, least, own, **_):
@@ -141,10 +141,10 @@ def test_the_members_are_every_replica_s(monkeypatch):
     monkeypatch.setattr(tp, "Kafka", Fake)
     monkeypatch.setattr(tp, "ensure", ensure)
     for name, value in {"KAFKA_BOOTSTRAP_SERVERS": "k:9092", "KAFKA_TOPIC_SENSOR_DATA": "readings",
-                        "KAFKA_GROUP_ID": OWN, "ALERT_DETECTOR_WORKERS": 3, "ALERT_DETECTOR_REPLICAS": 2}.items():
+                        "KAFKA_GROUP_ID": OWN, "ALERT_DETECTOR_WORKERS": 3}.items():
         monkeypatch.setattr(tp.config, name, value)
     assert asyncio.run(tp.main(["topic_partitions.py"])) == 0
-    assert seen["least"] == 6
+    assert seen["least"] == 3
 
 
 @pytest.mark.parametrize("workers", [0, -1])

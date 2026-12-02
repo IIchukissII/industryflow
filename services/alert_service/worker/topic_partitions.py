@@ -3,8 +3,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
 """The readings topic's partitions (ADR-0005 dec 8): at least as many as the members the alert worker runs
-(ALERT_DETECTOR_WORKERS in each of its ALERT_DETECTOR_REPLICAS), so each member owns whole partitions and
-one sensor's readings stay in one.
+(ALERT_DETECTOR_WORKERS, the worker's one replica's processes), so each member owns whole partitions and one
+sensor's readings stay in one.
 
     python topic_partitions.py           the topic created with them, or raised to them once drained
     python topic_partitions.py --due     prints "raise" when the topic holds fewer, else "none"
@@ -175,10 +175,10 @@ async def ready(kafka, topic: str, least: int, sleep=asyncio.sleep) -> None:
 
 async def main(argv: list[str]) -> int:
     topic, own = config.KAFKA_TOPIC_SENSOR_DATA, config.KAFKA_GROUP_ID
-    least = config.ALERT_DETECTOR_WORKERS * config.ALERT_DETECTOR_REPLICAS
+    least = config.ALERT_DETECTOR_WORKERS
     if not (topic and own and config.KAFKA_BOOTSTRAP_SERVERS) or least < 1:
-        logger.error("KAFKA_BOOTSTRAP_SERVERS, KAFKA_TOPIC_SENSOR_DATA, KAFKA_GROUP_ID, ALERT_DETECTOR_WORKERS "
-                     "and ALERT_DETECTOR_REPLICAS (each at least 1) are required")
+        logger.error("KAFKA_BOOTSTRAP_SERVERS, KAFKA_TOPIC_SENSOR_DATA, KAFKA_GROUP_ID and "
+                     "ALERT_DETECTOR_WORKERS (at least 1) are required")
         return 2
     async with Kafka(config.KAFKA_BOOTSTRAP_SERVERS) as kafka:
         if argv[1:] == ["--due"]:
