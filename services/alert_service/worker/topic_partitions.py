@@ -39,6 +39,7 @@ logger = logging.getLogger("topic_partitions")
 DRAIN_SECONDS = 900.0
 STILL_SECONDS = 15.0
 POLL_SECONDS = 1.0
+TOPIC_ALREADY_EXISTS = 36  # Kafka's error code
 
 
 class Kafka:
@@ -58,8 +59,9 @@ class Kafka:
         await self.admin.close()
 
     async def partitions(self, topic: str) -> int | None:
-        """The topic's partition count; None when it does not exist."""
-        for t in await self.admin.describe_topics([topic]):
+        """The topic's partition count; None when it does not exist. Read from every topic's metadata: a
+        request naming the topic lets a broker that auto-creates topics create it, with its default count."""
+        for t in await self.admin.describe_topics(None):
             if t["topic"] == topic and t["error_code"] == 0:
                 return len(t["partitions"])
         return None
@@ -74,8 +76,16 @@ class Kafka:
                         return int(entry[1])
         raise RuntimeError("the broker reports no default.replication.factor")
 
-    async def create(self, topic: str, count: int) -> None:
-        await self.admin.create_topics([NewTopic(topic, count, await self.replication())])
+    async def create(self, topic: str, count: int) -> bool:
+        """Create the topic; False when it already exists (another client created it meanwhile). The broker
+        answers each topic's error in its response, not as an exception."""
+        response = await self.admin.create_topics([NewTopic(topic, count, await self.replication())])
+        for t in response.topic_errors:
+            if t[0] == topic and t[1] == TOPIC_ALREADY_EXISTS:
+                return False
+            if t[0] == topic and t[1] != 0:
+                raise RuntimeError(f"{topic}: the broker refused its creation (error {t[1]})")
+        return True
 
     async def raise_to(self, topic: str, count: int) -> None:
         await self.admin.create_partitions({topic: NewPartitions(count)})
@@ -91,13 +101,15 @@ class Kafka:
         """The committed offsets on the topic of each group reading it: the worker's own group whatever
         its state, and every other group that has members."""
         groups = {g[0] for g in await self.admin.list_consumer_groups()}
-        described = await self.admin.describe_consumer_groups(sorted(groups)) if groups else []
         active = {own}
-        for d in described:
-            # (error_code, group_id, state, protocol_type, protocol, members, ...)
-            for group in d.groups:
-                if group[5]:
-                    active.add(group[1])
+        # One group per request: aiokafka 0.15 fails to decode the answer for several groups when one of
+        # them has members, and closes the connection.
+        for name in sorted(groups):
+            for d in await self.admin.describe_consumer_groups([name]):
+                # (error_code, group_id, state, protocol_type, protocol, members, ...)
+                for group in d.groups:
+                    if group[5]:
+                        active.add(group[1])
         out = {}
         for group in sorted(active & (groups | {own})):
             committed = await self.admin.list_consumer_group_offsets(group)
@@ -143,9 +155,11 @@ async def ensure(kafka, topic: str, least: int, own: str, **drain) -> bool:
     """The topic holding at least ``least`` partitions; False when a raise found it not drained."""
     have = await kafka.partitions(topic)
     if have is None:
-        await kafka.create(topic, least)
-        logger.info(f"{topic}: created with {least} partitions")
-        return True
+        if await kafka.create(topic, least):
+            logger.info(f"{topic}: created with {least} partitions")
+            return True
+        have = await kafka.partitions(topic)
+        logger.info(f"{topic}: created meanwhile by another client, with {have} partitions")
     if have >= least:
         logger.info(f"{topic}: {have} partitions, at least the {least} members")
         return True

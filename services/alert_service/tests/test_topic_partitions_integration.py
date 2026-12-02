@@ -128,9 +128,22 @@ def test_a_raise_waits_for_every_reader_and_then_raises(topic):
             assert not await tp.ensure(kafka, topic, 2, group, drain_seconds=4, still_seconds=1)
             assert await kafka.partitions(topic) == 1
             assert tp.behind(*await kafka.offsets(topic, 1), await kafka.readers(topic, group)) == {group: 20}
-            # Drained: the group committed all 20 and nothing more is written.
+            # Drained: the group committed all 20 and nothing more is written. Another group with a live
+            # member, reading another topic, is described beside it and holds nothing back.
             await _consume_all(topic, group, 20)
-            assert await tp.ensure(kafka, topic, 2, group, drain_seconds=30, still_seconds=2)
+            other = AIOKafkaConsumer(f"{topic}-other", bootstrap_servers=BOOTSTRAP, group_id=f"{topic}-other",
+                                     enable_auto_commit=False)
+            await kafka.create(f"{topic}-other", 1)
+            await other.start()
+            try:
+                deadline = time.monotonic() + DEADLINE_S
+                while not other.assignment() and time.monotonic() < deadline:
+                    await other.getmany(timeout_ms=500)
+                assert other.assignment(), "the other group's member never joined"
+                assert await tp.ensure(kafka, topic, 2, group, drain_seconds=30, still_seconds=2)
+            finally:
+                await other.stop()
+                await kafka.admin.delete_topics([f"{topic}-other"])
             assert await kafka.partitions(topic) == 2
     asyncio.run(go())
 

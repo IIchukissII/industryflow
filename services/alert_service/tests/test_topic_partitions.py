@@ -23,7 +23,8 @@ class Broker:
     """A topic's partition count, its offsets and its readers' commits, as the job reads them; ``ingest``
     readings arrive on partition 0 at each read of the offsets while it runs."""
 
-    def __init__(self, partitions=None, end=None, committed=None, ingest=0):
+    def __init__(self, partitions=None, end=None, committed=None, ingest=0, raced=None):
+        self.raced = raced
         self.count = partitions
         self.end = dict(end or ({p: 0 for p in range(partitions)} if partitions else {}))
         self.committed = committed if committed is not None else {OWN: dict(self.end)}
@@ -34,7 +35,13 @@ class Broker:
         return self.count
 
     async def create(self, topic, count):
+        if self.raced is not None:  # another client created it first, with its own count
+            self.count = self.raced
+            self.end = {p: 0 for p in range(self.raced)}
+            self.committed = {OWN: dict(self.end)}
+            return False
         self.created, self.count = count, count
+        return True
 
     async def raise_to(self, topic, count):
         assert count > self.count, "a count is never lowered"
@@ -69,6 +76,13 @@ def test_a_new_topic_is_created_with_a_partition_per_member():
     b = Broker(None)
     assert _ensure(b, 3)[0]
     assert b.created == 3 and b.raised is None
+
+
+def test_a_topic_created_meanwhile_with_fewer_is_raised_drained():
+    b = Broker(None, raced=1)
+    ok, waited = _ensure(b, 3)
+    assert ok and b.created is None and b.raised == 3
+    assert waited >= tp.STILL_SECONDS, "a topic another client created was raised without a drain"
 
 
 def test_a_topic_holding_the_members_is_left_alone():
