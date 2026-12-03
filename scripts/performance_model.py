@@ -67,6 +67,8 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 MODEL = ROOT / "deploy" / "performance-model.toml"
 TICK = 1.0          # seconds per step
 SETTLE = 240        # steps to a steady state
+WAIT_PIVOT = 0.25   # the edge's waiting share at which [latency] *_wait_ms is given (a pivot: the scale and
+                    # its exponent fitted apart)
 
 
 BUDGET = ROOT / "deploy" / "host-memory.toml"
@@ -543,9 +545,9 @@ def step(model: dict, host: Host, allot: dict, rate: float, prev: State | None) 
     # The share of time the edge waits for a processor, at most all of it (a cgroup's cpu.pressure "some").
     waiting = min(1.0, s.parts[edge].cpu_wait)
     stage_mean = (float(lat["mean_process_ms"]) * f_process
-                  + float(lat["mean_wait_ms"]) * waiting ** float(lat["mean_wait_exponent"]))
+                  + float(lat["mean_wait_ms"]) * (waiting / WAIT_PIVOT) ** float(lat["mean_wait_exponent"]))
     stage_p95 = (float(lat["p95_process_ms"]) * f_process
-                 + float(lat["p95_wait_ms"]) * waiting ** float(lat["p95_wait_exponent"]))
+                 + float(lat["p95_wait_ms"]) * (waiting / WAIT_PIVOT) ** float(lat["p95_wait_exponent"]))
     backlog_ms = 1000 * s.backlog / thru
     s.in_flight = s.backlog + admitted * stage_mean / 1000
     s.stage_mean_ms, s.stage_p95_ms = stage_mean, stage_p95
