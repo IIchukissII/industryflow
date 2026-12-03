@@ -22,8 +22,9 @@
 # [host]       outside: the processors the host spends outside the parts (its kernel, the container
 #              runtime, its own services), the same at every rate (0.37 +- 0.01).
 # [latency]    the ingest path's latency at the device, mean and p95: a base, and per stage (each process,
-#              the stream's acknowledgement) the milliseconds its x / (1 - x) waiting costs; p95_free_ms, the
-#              milliseconds over the processors left free (the host's queue as it fills); the edge's, its
+#              the stream's acknowledgement for the mean) the milliseconds its x / (1 - x) waiting costs;
+#              p95_wait_ms * (the share of time the edge waits for a processor) ** p95_wait_exponent, the
+#              host's run queue as a reading's hops feel it (sweep 10, 4 processors and cpusets of 2 and 3); the edge's, its
 #              workers' M/M/c waiting (sweep 8, 300 and 450 new connections/s on 4 processors); tail, the p95
 #              over the mean of a backlog's time while the path holds its bound (2.6 to 2.9 at bounds 25 to
 #              100); refusal_ms, the median time a refusal takes at the device (47 to 58 ms).
@@ -83,10 +84,10 @@ measured = 2026-12-03
 mean_base_ms = 8.8
 mean_process_ms = 6.2
 mean_ack_ms = 16.1
-p95_base_ms = 18.2
-p95_process_ms = 0.0
-p95_ack_ms = 20.9
-p95_free_ms = 5.1
+p95_base_ms = 24.3
+p95_process_ms = 4.1
+p95_wait_ms = 9412
+p95_wait_exponent = 3.19
 mean_edge_ms = 2550
 p95_edge_ms = 5400
 tail = 2.9

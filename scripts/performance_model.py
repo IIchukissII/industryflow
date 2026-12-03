@@ -36,9 +36,11 @@ Dynamics, per second (a fluid model):
                 a consumer that waits on a store per message spends its work, stretched by its processor
                 wait, and the store's wait on each; every ingest process waits on the stream's
                 acknowledgement, one stage they share
-    queue       backlog += arrivals - served; the ingest path's latency is two stages, each process and the
-                acknowledgement, each waiting x / (1 - x) at its utilisation, and its backlog over its
-                throughput (Little's law) at the measured tail
+    queue       backlog += arrivals - served; the ingest path's mean latency is two stages, each process and
+                the acknowledgement, each waiting x / (1 - x) at its utilisation, and its backlog over its
+                throughput (Little's law) at the measured tail; its p95, a base, each process's x / (1 - x),
+                a power of the edge's processor wait (the host's run queue as a reading's hops feel it) and
+                the backlog's time at the tail
     edge        its connections: every request in flight from the clients, admitted or refused, times the
                 time it is held; its memory grows with them
 
@@ -65,7 +67,6 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 MODEL = ROOT / "deploy" / "performance-model.toml"
 TICK = 1.0          # seconds per step
 SETTLE = 240        # steps to a steady state
-FREE_MIN = 0.02     # processors: the least the host is seen idle when its parts take all (sweep 10: 0.03)
 
 
 BUDGET = ROOT / "deploy" / "host-memory.toml"
@@ -506,7 +507,10 @@ def step(model: dict, host: Host, allot: dict, rate: float, prev: State | None) 
     # The ingest path: its backlog is what it could not serve; its latency, two stages and the backlog. Each
     # process at its utilisation (its demand stretched by its processor wait over its processes), the
     # stream's acknowledgement at its own (the admitted readings, each its ack_s, stretched the same way),
-    # each an M/G/1-like wait, plus the backlog's time (Little's law), at the measured tail for the p95.
+    # each an M/G/1-like wait, plus the backlog's time (Little's law). The p95: each process's wait, the
+    # host's run queue as the share of time the edge waits for a processor, to a power (sweep 10: the p95
+    # follows the edge's cgroup cpu.pressure, rank correlation 0.97, on 4 processors and on cpusets of 2 and
+    # 3; not the stream's, -0.01), and the backlog's time at the measured tail.
     i = s.parts[ingest]
     s.backlog = max(0.0, backlog + (admitted - i.served) * TICK)
     i.queue = s.backlog
@@ -516,7 +520,8 @@ def step(model: dict, host: Host, allot: dict, rate: float, prev: State | None) 
     x_ack = admitted * ack * (1 + r[stream]) / host.speed
     f_process, f_ack = _queueing(x_process), _queueing(x_ack)
     stage_mean = float(lat["mean_process_ms"]) * f_process + float(lat["mean_ack_ms"]) * f_ack
-    stage_p95 = float(lat["p95_process_ms"]) * f_process + float(lat["p95_ack_ms"]) * f_ack
+    stage_p95 = (float(lat["p95_process_ms"]) * f_process
+                 + float(lat["p95_wait_ms"]) * s.parts[edge].cpu_wait ** float(lat["p95_wait_exponent"]))
     backlog_ms = 1000 * s.backlog / thru
     s.in_flight = s.backlog + admitted * stage_mean / 1000
     s.stage_mean_ms, s.stage_p95_ms = stage_mean, stage_p95
@@ -532,7 +537,7 @@ def step(model: dict, host: Host, allot: dict, rate: float, prev: State | None) 
     # Past the processor the edge gets its clients queue without bound in the kernel, outside the platform.
     s.p95_ms = (math.inf if s.outside > 1e-6 * max(rate, 1.0) else
                 float(lat["p95_base_ms"]) + stage_p95 + float(lat["tail"]) * backlog_ms
-                + float(lat["p95_edge_ms"]) * f_edge + float(lat.get("p95_free_ms", 0.0)) / max(s.free_cores, FREE_MIN))
+                + float(lat["p95_edge_ms"]) * f_edge)
     # The edge's connections: every request the clients hold, admitted ones for their latency, refused ones
     # for the time a refusal takes; and the connections the clients keep open between requests, at most one
     # for each reading taken within the keepalive time.
