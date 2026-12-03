@@ -21,7 +21,7 @@ MODEL = {
     "reference": {"work_per_processor": 1000.0},
     "reference_rate": 500,
     "criteria": {"p95_ms": 500, "lag_growth_per_second": 5.0},
-    "latency": {"mean_base_ms": 10, "mean_process_ms": 6, "mean_ack_ms": 15, "p95_base_ms": 0,
+    "latency": {"mean_base_ms": 10, "mean_process_ms": 6, "mean_wait_ms": 500, "mean_wait_exponent": 3.0, "p95_base_ms": 0,
                 "p95_process_ms": 25, "p95_wait_ms": 1000, "p95_wait_exponent": 3.0, "mean_edge_ms": 2500, "p95_edge_ms": 5000,
                 "tail": 3.0, "refusal_ms": 50},
     "memory": {"headroom": 1.1, "swap_slowdown": 1.0},

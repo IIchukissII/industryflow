@@ -15,7 +15,8 @@
 # lag_growth_per_second, the ingest p95 within [criteria] p95_ms. processors: the containers' (block K: their
 # cpuset, while the host's own processes ran on all 4). outside_extra: processors taken outside the parts
 # beyond [host] outside: the probe; on a cpuset less the share of [host] outside on the other processors.
-# cores: each part's processors, measured over 70 s.
+# cores: each part's processors, measured over 70 s. p95_ms, mean_ms (sweep 10): the accepted readings' latency at
+# the device, the window's first 10 s left out.
 
 [[point]]
 sweep = 10
@@ -30,6 +31,7 @@ sensors = 64
 outside_extra = 0.02
 passed = true
 p95_ms = 24.5
+mean_ms = 20.4
 lag_growth = 0.0
 cores = { "ingestion-service" = 0.165, "ingestion-edge" = 0.028, "kafka" = 0.095, "stream-engines" = 0.925, "timescaledb" = 0.085, "alert-service-detector" = 0.174, "rest-of-platform" = 0.298 }
 host_busy = 2.14
@@ -48,6 +50,7 @@ sensors = 64
 outside_extra = 0.02
 passed = true
 p95_ms = 26.2
+mean_ms = 21.1
 lag_growth = -0.03
 cores = { "ingestion-service" = 0.269, "ingestion-edge" = 0.051, "kafka" = 0.132, "stream-engines" = 0.943, "timescaledb" = 0.094, "alert-service-detector" = 0.279, "rest-of-platform" = 0.313 }
 host_busy = 2.455
@@ -66,6 +69,7 @@ sensors = 64
 outside_extra = 0.019
 passed = true
 p95_ms = 30.4
+mean_ms = 22.0
 lag_growth = 0.0
 cores = { "ingestion-service" = 0.404, "ingestion-edge" = 0.089, "kafka" = 0.17, "stream-engines" = 0.897, "timescaledb" = 0.101, "alert-service-detector" = 0.417, "rest-of-platform" = 0.318 }
 host_busy = 2.766
@@ -84,6 +88,7 @@ sensors = 64
 outside_extra = 0.016
 passed = true
 p95_ms = 28.0
+mean_ms = 19.9
 lag_growth = 0.0
 cores = { "ingestion-service" = 0.542, "ingestion-edge" = 0.122, "kafka" = 0.203, "stream-engines" = 0.947, "timescaledb" = 0.114, "alert-service-detector" = 0.532, "rest-of-platform" = 0.329 }
 host_busy = 3.162
@@ -102,6 +107,7 @@ sensors = 64
 outside_extra = 0.014
 passed = true
 p95_ms = 30.6
+mean_ms = 20.4
 lag_growth = 0.0
 cores = { "ingestion-service" = 0.616, "ingestion-edge" = 0.149, "kafka" = 0.193, "stream-engines" = 0.989, "timescaledb" = 0.134, "alert-service-detector" = 0.581, "rest-of-platform" = 0.359 }
 host_busy = 3.389
@@ -120,6 +126,7 @@ sensors = 64
 outside_extra = 0.015
 passed = true
 p95_ms = 39.2
+mean_ms = 23.3
 lag_growth = 0.0
 cores = { "ingestion-service" = 0.694, "ingestion-edge" = 0.177, "kafka" = 0.178, "stream-engines" = 0.952, "timescaledb" = 0.137, "alert-service-detector" = 0.622, "rest-of-platform" = 0.351 }
 host_busy = 3.477
@@ -138,6 +145,7 @@ sensors = 64
 outside_extra = 0.015
 passed = true
 p95_ms = 42.2
+mean_ms = 24.9
 lag_growth = 0.31
 cores = { "ingestion-service" = 0.698, "ingestion-edge" = 0.176, "kafka" = 0.159, "stream-engines" = 0.955, "timescaledb" = 0.143, "alert-service-detector" = 0.631, "rest-of-platform" = 0.34 }
 host_busy = 3.451
@@ -156,6 +164,7 @@ sensors = 64
 outside_extra = 0.013
 passed = true
 p95_ms = 67.7
+mean_ms = 29.8
 lag_growth = 0.0
 cores = { "ingestion-service" = 0.77, "ingestion-edge" = 0.218, "kafka" = 0.153, "stream-engines" = 1.006, "timescaledb" = 0.148, "alert-service-detector" = 0.656, "rest-of-platform" = 0.347 }
 host_busy = 3.68
@@ -174,6 +183,7 @@ sensors = 64
 outside_extra = 0.013
 passed = true
 p95_ms = 52.4
+mean_ms = 25.9
 lag_growth = 0.0
 cores = { "ingestion-service" = 0.808, "ingestion-edge" = 0.222, "kafka" = 0.137, "stream-engines" = 1.022, "timescaledb" = 0.155, "alert-service-detector" = 0.669, "rest-of-platform" = 0.354 }
 host_busy = 3.729
@@ -192,6 +202,7 @@ sensors = 64
 outside_extra = 0.013
 passed = true
 p95_ms = 74.6
+mean_ms = 30.4
 lag_growth = 0.0
 cores = { "ingestion-service" = 0.852, "ingestion-edge" = 0.244, "kafka" = 0.127, "stream-engines" = 0.988, "timescaledb" = 0.165, "alert-service-detector" = 0.689, "rest-of-platform" = 0.36 }
 host_busy = 3.8
@@ -210,6 +221,7 @@ sensors = 64
 outside_extra = 0.014
 passed = true
 p95_ms = 164.4
+mean_ms = 46.5
 lag_growth = 0.0
 cores = { "ingestion-service" = 0.886, "ingestion-edge" = 0.291, "kafka" = 0.102, "stream-engines" = 1.003, "timescaledb" = 0.167, "alert-service-detector" = 0.703, "rest-of-platform" = 0.375 }
 host_busy = 3.895
@@ -228,6 +240,7 @@ sensors = 64
 outside_extra = 0.013
 passed = true
 p95_ms = 225.0
+mean_ms = 61.0
 lag_growth = 0.0
 cores = { "ingestion-service" = 0.91, "ingestion-edge" = 0.326, "kafka" = 0.079, "stream-engines" = 0.979, "timescaledb" = 0.169, "alert-service-detector" = 0.724, "rest-of-platform" = 0.376 }
 host_busy = 3.93
@@ -246,6 +259,7 @@ sensors = 64
 outside_extra = 0.013
 passed = true
 p95_ms = 371.5
+mean_ms = 106.4
 lag_growth = 0.0
 cores = { "ingestion-service" = 0.972, "ingestion-edge" = 0.398, "kafka" = 0.067, "stream-engines" = 0.901, "timescaledb" = 0.166, "alert-service-detector" = 0.716, "rest-of-platform" = 0.379 }
 host_busy = 3.963
@@ -264,6 +278,7 @@ sensors = 64
 outside_extra = 0.02
 passed = true
 p95_ms = 25.5
+mean_ms = 20.1
 lag_growth = 0.0
 cores = { "ingestion-service" = 0.265, "ingestion-edge" = 0.051, "kafka" = 0.131, "stream-engines" = 0.708, "timescaledb" = 0.092, "alert-service-detector" = 0.288, "rest-of-platform" = 0.292 }
 host_busy = 2.2
@@ -282,6 +297,7 @@ sensors = 64
 outside_extra = 0.016
 passed = true
 p95_ms = 31.0
+mean_ms = 21.2
 lag_growth = 0.11
 cores = { "ingestion-service" = 0.542, "ingestion-edge" = 0.126, "kafka" = 0.197, "stream-engines" = 0.8, "timescaledb" = 0.115, "alert-service-detector" = 0.534, "rest-of-platform" = 0.322 }
 host_busy = 3.012
@@ -300,6 +316,7 @@ sensors = 64
 outside_extra = 0.014
 passed = true
 p95_ms = 36.8
+mean_ms = 23.0
 lag_growth = 0.05
 cores = { "ingestion-service" = 0.682, "ingestion-edge" = 0.168, "kafka" = 0.168, "stream-engines" = 0.87, "timescaledb" = 0.142, "alert-service-detector" = 0.619, "rest-of-platform" = 0.334 }
 host_busy = 3.333
@@ -318,6 +335,7 @@ sensors = 64
 outside_extra = 0.013
 passed = true
 p95_ms = 51.2
+mean_ms = 25.4
 lag_growth = -0.43
 cores = { "ingestion-service" = 0.809, "ingestion-edge" = 0.219, "kafka" = 0.148, "stream-engines" = 0.941, "timescaledb" = 0.16, "alert-service-detector" = 0.67, "rest-of-platform" = 0.35 }
 host_busy = 3.651
@@ -336,6 +354,7 @@ sensors = 64
 outside_extra = 0.013
 passed = true
 p95_ms = 115.5
+mean_ms = 37.6
 lag_growth = 0.0
 cores = { "ingestion-service" = 0.889, "ingestion-edge" = 0.266, "kafka" = 0.109, "stream-engines" = 0.975, "timescaledb" = 0.171, "alert-service-detector" = 0.703, "rest-of-platform" = 0.372 }
 host_busy = 3.848
@@ -354,6 +373,7 @@ sensors = 64
 outside_extra = 0.016
 passed = true
 p95_ms = 28.3
+mean_ms = 20.3
 lag_growth = 0.0
 cores = { "ingestion-service" = 0.504, "ingestion-edge" = 0.125, "kafka" = 0.161, "stream-engines" = 0.839, "timescaledb" = 0.112, "alert-service-detector" = 0.532, "rest-of-platform" = 0.332 }
 host_busy = 2.966
@@ -372,6 +392,7 @@ sensors = 64
 outside_extra = 0.014
 passed = true
 p95_ms = 42.4
+mean_ms = 24.4
 lag_growth = 0.0
 cores = { "ingestion-service" = 0.693, "ingestion-edge" = 0.18, "kafka" = 0.207, "stream-engines" = 0.89, "timescaledb" = 0.138, "alert-service-detector" = 0.707, "rest-of-platform" = 0.328 }
 host_busy = 3.501
@@ -390,6 +411,7 @@ sensors = 64
 outside_extra = 0.014
 passed = true
 p95_ms = 57.9
+mean_ms = 28.0
 lag_growth = -1.88
 cores = { "ingestion-service" = 0.768, "ingestion-edge" = 0.213, "kafka" = 0.188, "stream-engines" = 0.922, "timescaledb" = 0.153, "alert-service-detector" = 0.758, "rest-of-platform" = 0.353 }
 host_busy = 3.711
@@ -408,6 +430,7 @@ sensors = 64
 outside_extra = 0.013
 passed = true
 p95_ms = 102.5
+mean_ms = 36.8
 lag_growth = 0.0
 cores = { "ingestion-service" = 0.84, "ingestion-edge" = 0.252, "kafka" = 0.148, "stream-engines" = 0.955, "timescaledb" = 0.157, "alert-service-detector" = 0.786, "rest-of-platform" = 0.379 }
 host_busy = 3.886
@@ -426,6 +449,7 @@ sensors = 64
 outside_extra = 0.014
 passed = true
 p95_ms = 317.7
+mean_ms = 90.5
 lag_growth = 0.0
 cores = { "ingestion-service" = 0.907, "ingestion-edge" = 0.343, "kafka" = 0.113, "stream-engines" = 0.851, "timescaledb" = 0.159, "alert-service-detector" = 0.768, "rest-of-platform" = 0.459 }
 host_busy = 3.961
@@ -444,6 +468,7 @@ sensors = 64
 outside_extra = 0.016
 passed = true
 p95_ms = 31.3
+mean_ms = 21.0
 lag_growth = 0.02
 cores = { "ingestion-service" = 0.538, "ingestion-edge" = 0.127, "kafka" = 0.21, "stream-engines" = 0.811, "timescaledb" = 0.109, "alert-service-detector" = 0.604, "rest-of-platform" = 0.322 }
 host_busy = 3.097
@@ -462,6 +487,7 @@ sensors = 64
 outside_extra = 0.013
 passed = true
 p95_ms = 47.1
+mean_ms = 26.3
 lag_growth = 0.03
 cores = { "ingestion-service" = 0.677, "ingestion-edge" = 0.171, "kafka" = 0.213, "stream-engines" = 0.888, "timescaledb" = 0.14, "alert-service-detector" = 0.756, "rest-of-platform" = 0.341 }
 host_busy = 3.545
@@ -480,6 +506,7 @@ sensors = 64
 outside_extra = 0.014
 passed = true
 p95_ms = 92.0
+mean_ms = 32.8
 lag_growth = 0.0
 cores = { "ingestion-service" = 0.763, "ingestion-edge" = 0.224, "kafka" = 0.192, "stream-engines" = 0.982, "timescaledb" = 0.154, "alert-service-detector" = 0.822, "rest-of-platform" = 0.351 }
 host_busy = 3.849
@@ -498,6 +525,7 @@ sensors = 64
 outside_extra = 0.014
 passed = true
 p95_ms = 194.5
+mean_ms = 54.4
 lag_growth = 0.0
 cores = { "ingestion-service" = 0.831, "ingestion-edge" = 0.279, "kafka" = 0.151, "stream-engines" = 0.946, "timescaledb" = 0.149, "alert-service-detector" = 0.864, "rest-of-platform" = 0.352 }
 host_busy = 3.94
@@ -516,6 +544,7 @@ sensors = 64
 outside_extra = 0.013
 passed = true
 p95_ms = 293.6
+mean_ms = 81.2
 lag_growth = 0.0
 cores = { "ingestion-service" = 0.904, "ingestion-edge" = 0.339, "kafka" = 0.114, "stream-engines" = 0.868, "timescaledb" = 0.161, "alert-service-detector" = 0.88, "rest-of-platform" = 0.356 }
 host_busy = 3.984
@@ -534,6 +563,7 @@ sensors = 64
 outside_extra = 0.013
 passed = true
 p95_ms = 31.0
+mean_ms = 21.3
 lag_growth = 0.0
 cores = { "ingestion-service" = 0.434, "ingestion-edge" = 0.103, "kafka" = 0.166, "stream-engines" = 0.758, "timescaledb" = 0.112, "alert-service-detector" = 0.441, "rest-of-platform" = 0.282 }
 host_busy = 3.528
@@ -552,6 +582,7 @@ sensors = 64
 outside_extra = 0.013
 passed = true
 p95_ms = 73.6
+mean_ms = 30.5
 lag_growth = -0.2
 cores = { "ingestion-service" = 0.602, "ingestion-edge" = 0.162, "kafka" = 0.14, "stream-engines" = 0.851, "timescaledb" = 0.134, "alert-service-detector" = 0.542, "rest-of-platform" = 0.321 }
 host_busy = 3.923
@@ -570,6 +601,7 @@ sensors = 64
 outside_extra = 0.013
 passed = true
 p95_ms = 214.9
+mean_ms = 57.4
 lag_growth = 0.0
 cores = { "ingestion-service" = 0.714, "ingestion-edge" = 0.243, "kafka" = 0.093, "stream-engines" = 0.733, "timescaledb" = 0.136, "alert-service-detector" = 0.592, "rest-of-platform" = 0.33 }
 host_busy = 3.979
@@ -588,6 +620,7 @@ sensors = 64
 outside_extra = 0.013
 passed = true
 p95_ms = 43.5
+mean_ms = 25.8
 lag_growth = 0.0
 cores = { "ingestion-service" = 0.375, "ingestion-edge" = 0.095, "kafka" = 0.121, "stream-engines" = 0.7, "timescaledb" = 0.102, "alert-service-detector" = 0.372, "rest-of-platform" = 0.278 }
 host_busy = 3.963
@@ -606,6 +639,7 @@ sensors = 64
 outside_extra = 0.013
 passed = true
 p95_ms = 140.6
+mean_ms = 43.4
 lag_growth = 0.0
 cores = { "ingestion-service" = 0.55, "ingestion-edge" = 0.167, "kafka" = 0.099, "stream-engines" = 0.579, "timescaledb" = 0.104, "alert-service-detector" = 0.482, "rest-of-platform" = 0.284 }
 host_busy = 3.993
@@ -624,6 +658,7 @@ sensors = 64
 outside_extra = 0.013
 passed = false
 p95_ms = 555.9
+mean_ms = 174.2
 lag_growth = 0.0
 cores = { "ingestion-service" = 0.63, "ingestion-edge" = 0.289, "kafka" = 0.052, "stream-engines" = 0.486, "timescaledb" = 0.12, "alert-service-detector" = 0.539, "rest-of-platform" = 0.261 }
 host_busy = 3.995
@@ -642,6 +677,7 @@ sensors = 64
 outside_extra = 0.014
 passed = true
 p95_ms = 58.6
+mean_ms = 27.3
 lag_growth = 0.18
 cores = { "ingestion-service" = 0.681, "ingestion-edge" = 0.172, "kafka" = 0.168, "stream-engines" = 0.891, "timescaledb" = 0.137, "alert-service-detector" = 0.612, "rest-of-platform" = 0.339 }
 host_busy = 3.35
@@ -660,6 +696,7 @@ sensors = 11
 outside_extra = 0.015
 passed = true
 p95_ms = 34.8
+mean_ms = 21.5
 lag_growth = 0.0
 cores = { "ingestion-service" = 0.681, "ingestion-edge" = 0.177, "kafka" = 0.167, "stream-engines" = 0.892, "timescaledb" = 0.138, "alert-service-detector" = 0.618, "rest-of-platform" = 0.336 }
 host_busy = 3.373
@@ -678,6 +715,7 @@ sensors = 64
 outside_extra = 0.014
 passed = true
 p95_ms = 67.1
+mean_ms = 29.0
 lag_growth = 0.42
 cores = { "ingestion-service" = 0.8, "ingestion-edge" = 0.224, "kafka" = 0.142, "stream-engines" = 0.982, "timescaledb" = 0.164, "alert-service-detector" = 0.675, "rest-of-platform" = 0.354 }
 host_busy = 3.702
@@ -696,6 +734,7 @@ sensors = 11
 outside_extra = 0.013
 passed = true
 p95_ms = 76.5
+mean_ms = 32.3
 lag_growth = 0.0
 cores = { "ingestion-service" = 0.794, "ingestion-edge" = 0.237, "kafka" = 0.134, "stream-engines" = 0.966, "timescaledb" = 0.152, "alert-service-detector" = 0.673, "rest-of-platform" = 0.362 }
 host_busy = 3.674
@@ -714,6 +753,7 @@ sensors = 64
 outside_extra = 0.014
 passed = true
 p95_ms = 28.2
+mean_ms = 18.7
 lag_growth = -0.05
 cores = { "ingestion-service" = 0.441, "ingestion-edge" = 0.113, "kafka" = 0.149, "stream-engines" = 0.78, "timescaledb" = 0.112, "alert-service-detector" = 0.471, "rest-of-platform" = 0.308 }
 host_busy = 2.718
@@ -732,6 +772,7 @@ sensors = 64
 outside_extra = 0.014
 passed = true
 p95_ms = 36.6
+mean_ms = 21.7
 lag_growth = 0.0
 cores = { "ingestion-service" = 0.564, "ingestion-edge" = 0.172, "kafka" = 0.125, "stream-engines" = 0.852, "timescaledb" = 0.134, "alert-service-detector" = 0.569, "rest-of-platform" = 0.327 }
 host_busy = 3.109
@@ -750,6 +791,7 @@ sensors = 64
 outside_extra = 0.013
 passed = true
 p95_ms = 154.4
+mean_ms = 46.8
 lag_growth = 0.0
 cores = { "ingestion-service" = 0.736, "ingestion-edge" = 0.266, "kafka" = 0.102, "stream-engines" = 0.96, "timescaledb" = 0.161, "alert-service-detector" = 0.684, "rest-of-platform" = 0.357 }
 host_busy = 3.619
@@ -768,6 +810,7 @@ sensors = 64
 outside_extra = 0.018
 passed = true
 p95_ms = 30.9
+mean_ms = 23.2
 lag_growth = 0.0
 cores = { "ingestion-service" = 0.519, "ingestion-edge" = 0.119, "kafka" = 0.149, "stream-engines" = 0.797, "timescaledb" = 0.111, "alert-service-detector" = 0.451, "rest-of-platform" = 0.309 }
 host_busy = 2.813
@@ -786,6 +829,7 @@ sensors = 64
 outside_extra = 0.013
 passed = true
 p95_ms = 40.1
+mean_ms = 24.6
 lag_growth = -0.03
 cores = { "ingestion-service" = 0.743, "ingestion-edge" = 0.176, "kafka" = 0.191, "stream-engines" = 0.901, "timescaledb" = 0.14, "alert-service-detector" = 0.621, "rest-of-platform" = 0.329 }
 host_busy = 3.463
@@ -804,6 +848,7 @@ sensors = 64
 outside_extra = 0.014
 passed = true
 p95_ms = 145.6
+mean_ms = 41.5
 lag_growth = 0.0
 cores = { "ingestion-service" = 0.895, "ingestion-edge" = 0.271, "kafka" = 0.128, "stream-engines" = 0.969, "timescaledb" = 0.161, "alert-service-detector" = 0.686, "rest-of-platform" = 0.375 }
 host_busy = 3.853
@@ -822,6 +867,7 @@ sensors = 64
 outside_extra = 0.014
 passed = true
 p95_ms = 47.6
+mean_ms = 25.3
 lag_growth = -0.65
 cores = { "ingestion-service" = 0.778, "ingestion-edge" = 0.202, "kafka" = 0.16, "stream-engines" = 0.932, "timescaledb" = 0.147, "alert-service-detector" = 0.658, "rest-of-platform" = 0.356 }
 host_busy = 3.582
@@ -840,6 +886,7 @@ sensors = 64
 outside_extra = 0.013
 passed = true
 p95_ms = 48.7
+mean_ms = 24.7
 lag_growth = 0.0
 cores = { "ingestion-service" = 0.787, "ingestion-edge" = 0.215, "kafka" = 0.157, "stream-engines" = 0.956, "timescaledb" = 0.154, "alert-service-detector" = 0.657, "rest-of-platform" = 0.369 }
 host_busy = 3.647
@@ -858,6 +905,7 @@ sensors = 64
 outside_extra = 0.013
 passed = true
 p95_ms = 70.2
+mean_ms = 29.5
 lag_growth = 0.0
 cores = { "ingestion-service" = 0.771, "ingestion-edge" = 0.217, "kafka" = 0.146, "stream-engines" = 1.171, "timescaledb" = 0.138, "alert-service-detector" = 0.649, "rest-of-platform" = 0.362 }
 host_busy = 3.816
@@ -876,6 +924,7 @@ sensors = 64
 outside_extra = -0.177
 passed = true
 p95_ms = 29.6
+mean_ms = 21.4
 lag_growth = -0.03
 cores = { "ingestion-service" = 0.3, "ingestion-edge" = 0.062, "kafka" = 0.127, "stream-engines" = 0.694, "timescaledb" = 0.095, "alert-service-detector" = 0.313, "rest-of-platform" = 0.254 }
 host_busy = 2.166
@@ -894,6 +943,7 @@ sensors = 64
 outside_extra = -0.081
 passed = true
 p95_ms = 29.8
+mean_ms = 20.9
 lag_growth = -0.03
 cores = { "ingestion-service" = 0.472, "ingestion-edge" = 0.108, "kafka" = 0.174, "stream-engines" = 0.758, "timescaledb" = 0.11, "alert-service-detector" = 0.472, "rest-of-platform" = 0.296 }
 host_busy = 2.759
@@ -912,6 +962,7 @@ sensors = 64
 outside_extra = -0.177
 passed = true
 p95_ms = 49.7
+mean_ms = 27.2
 lag_growth = -0.43
 cores = { "ingestion-service" = 0.433, "ingestion-edge" = 0.105, "kafka" = 0.124, "stream-engines" = 0.573, "timescaledb" = 0.09, "alert-service-detector" = 0.411, "rest-of-platform" = 0.256 }
 host_busy = 2.311
@@ -930,6 +981,7 @@ sensors = 64
 outside_extra = -0.177
 passed = true
 p95_ms = 185.1
+mean_ms = 55.3
 lag_growth = 0.0
 cores = { "ingestion-service" = 0.482, "ingestion-edge" = 0.156, "kafka" = 0.085, "stream-engines" = 0.504, "timescaledb" = 0.094, "alert-service-detector" = 0.426, "rest-of-platform" = 0.249 }
 host_busy = 2.331
@@ -948,6 +1000,7 @@ sensors = 64
 outside_extra = -0.081
 passed = true
 p95_ms = 43.2
+mean_ms = 25.7
 lag_growth = 0.2
 cores = { "ingestion-service" = 0.612, "ingestion-edge" = 0.154, "kafka" = 0.146, "stream-engines" = 0.845, "timescaledb" = 0.137, "alert-service-detector" = 0.553, "rest-of-platform" = 0.323 }
 host_busy = 3.14
@@ -966,6 +1019,7 @@ sensors = 64
 outside_extra = -0.081
 passed = true
 p95_ms = 75.4
+mean_ms = 32.0
 lag_growth = 0.0
 cores = { "ingestion-service" = 0.729, "ingestion-edge" = 0.206, "kafka" = 0.105, "stream-engines" = 0.806, "timescaledb" = 0.142, "alert-service-detector" = 0.606, "rest-of-platform" = 0.326 }
 host_busy = 3.32

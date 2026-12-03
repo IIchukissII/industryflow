@@ -21,10 +21,10 @@
 #              its lag grows less than lag_growth_per_second.
 # [host]       outside: the processors the host spends outside the parts (its kernel, the container
 #              runtime, its own services), the same at every rate (0.37 +- 0.01).
-# [latency]    the ingest path's latency at the device, mean and p95: a base, and per stage (each process,
-#              the stream's acknowledgement for the mean) the milliseconds its x / (1 - x) waiting costs;
-#              p95_wait_ms * (the share of time the edge waits for a processor) ** p95_wait_exponent, the
-#              host's run queue as a reading's hops feel it (sweep 10, 4 processors and cpusets of 2 and 3); the edge's, its
+# [latency]    the ingest path's latency at the device, mean and p95: a base; each process, the
+#              milliseconds its x / (1 - x) waiting costs; *_wait_ms * (the share of
+#              time the edge waits for a processor) ** *_wait_exponent, the host's run queue as a reading's
+#              hops feel it (sweep 10, 4 processors and cpusets of 2 and 3); the edge's, its
 #              workers' M/M/c waiting (sweep 8, 300 and 450 new connections/s on 4 processors); tail, the p95
 #              over the mean of a backlog's time while the path holds its bound (2.6 to 2.9 at bounds 25 to
 #              100); refusal_ms, the median time a refusal takes at the device (47 to 58 ms).
@@ -47,7 +47,10 @@
 #              ingest process it serves; on, while it has input, processor that serves no reading and that
 #              it gives way when the host is short (Spark's planning of each micro-batch: 0.95 with the host
 #              free, 0.49 beside two busy loops, every reading stored all the same); work, per reading;
-#              work_refused, per refused reading; batch, per batch it sends or fetches, its batches one per
+#              work_in_flight, per reading and per reading in flight in the platform's stages, saturating at
+#              in_flight_scale readings (the edge: the connections it serves at once; sweep 9's backlog
+#              cost it nothing); work_refused, per
+#              refused reading; batch, per batch it sends or fetches, its batches one per
 #              cycle once a cycle holds a reading (batch_rate cycles per second, divided by (1 + its wait)
 #              ** batch_stretch: a part that waits collects more per batch; batch_per_process, a cycle in
 #              each process). Its wait: stall_scale * (the processor time the host is asked for / its
@@ -81,13 +84,14 @@ outside = 0.366
 measured = 2026-12-03
 
 [latency]
-mean_base_ms = 8.8
-mean_process_ms = 6.2
-mean_ack_ms = 16.1
-p95_base_ms = 24.3
-p95_process_ms = 4.1
-p95_wait_ms = 9412
-p95_wait_exponent = 3.19
+mean_base_ms = 18.3
+mean_process_ms = 0.63
+mean_wait_ms = 484
+mean_wait_exponent = 2.11
+p95_base_ms = 23.4
+p95_process_ms = 3.61
+p95_wait_ms = 3417
+p95_wait_exponent = 2.51
 mean_edge_ms = 2550
 p95_edge_ms = 5400
 tail = 2.9
@@ -120,7 +124,9 @@ ALERT_DETECTOR_WORKERS = 3
 services = ["ingestion-edge"]
 path = "edge"
 rest = 0.0
-work = 0.0003788
+work = 0.000338
+work_in_flight = 0.00000146
+in_flight_scale = 228
 work_connection = 0.0022
 stall_scale = 0.9343
 memory_per_connection_kib = 40

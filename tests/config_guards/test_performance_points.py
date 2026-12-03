@@ -22,9 +22,10 @@ POINTS = tomllib.loads((ROOT / "deploy" / "performance-points.toml").read_text()
 # Each part's processors, root mean square over a role's points; the share of its verdicts the model gives.
 PROCESSORS_RMS = {"fit": 0.06, "check": 0.12}
 VERDICTS = {"fit": 0.9, "check": 0.7}
-# The ingest p95, root mean square of its natural logarithm's error over a role's points the path served in
+# The ingest p95 and mean, root mean square of the natural logarithm's error over a role's points the path served in
 # its stages (below LATENCY_SERVED_MS; past it the backlog's time, not the law, sets the p95).
 P95_LOG_RMS = {"fit": 0.3, "check": 1.0}
+MEAN_LOG_RMS = {"fit": 0.2, "check": 1.0}
 LATENCY_SERVED_MS = 2000
 
 
@@ -76,3 +77,11 @@ def test_the_ingest_p95_is_predicted(predicted, role):
               for pt, _, last in predicted if pt["role"] == role and pt["p95_ms"] < LATENCY_SERVED_MS]
     rms = math.sqrt(sum(e * e for e in errors) / len(errors))
     assert rms <= P95_LOG_RMS[role], f"{role}: {rms:.3f}"
+
+
+@pytest.mark.parametrize("role", ["fit", "check"])
+def test_the_ingest_mean_is_predicted(predicted, role):
+    errors = [math.log(max(last.mean_ms, 1.0)) - math.log(pt["mean_ms"])
+              for pt, _, last in predicted if pt["role"] == role and "mean_ms" in pt]
+    rms = math.sqrt(sum(e * e for e in errors) / len(errors))
+    assert rms <= MEAN_LOG_RMS[role], f"{role}: {rms:.3f}"
