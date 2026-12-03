@@ -1,0 +1,66 @@
+# SPDX-FileCopyrightText: 2026 The IndustryFlow contributors
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+"""The performance model against the measured points (ADR-0051 dec 6; deploy/performance-points.toml): the
+points it was fitted on and, held out, those it was checked against. Each part's processors and the pass
+verdict, predicted for the point's rate, processes, busy loops and probe."""
+
+from __future__ import annotations
+
+import math
+import sys
+import tomllib
+
+import pytest
+from _repo import ROOT
+
+sys.path.insert(0, str(ROOT / "scripts"))
+import performance_model as pm  # noqa: E402
+
+POINTS = tomllib.loads((ROOT / "deploy" / "performance-points.toml").read_text())["point"]
+# Each part's processors, root mean square over a role's points; the share of its verdicts the model gives.
+PROCESSORS_RMS = {"fit": 0.06, "check": 0.12}
+VERDICTS = {"fit": 0.9, "check": 0.7}
+
+
+def predict(pt: dict):
+    model = pm.load()
+    model.setdefault("host", {})["outside"] = float(model["host"].get("outside", 0.0)) + pt["outside_extra"]
+    if pt["busy_loops"]:
+        # Busy loops: a part that asks for one processor each, at the default weight, and serves nothing.
+        model["parts"]["busy-loops"] = {"services": [], "rest": float(pt["busy_loops"]), "work": 0.0,
+                                        "weight": float(pt["busy_loops"]), "memory_base_mib": 0.0, "cold_mib": 0.0}
+    host = pm.Host(pt["processors"], 1.0)
+    allot = pm.allotment(model, {"INGESTION_WORKERS": pt["ingestion_workers"],
+                                 "ALERT_DETECTOR_WORKERS": pt["detector_workers"]}, host)
+    states = pm.run(model, host, allot, pt["rate"])
+    return pm.judge(model, states), states[-1]
+
+
+@pytest.fixture(scope="module")
+def predicted():
+    return [(pt, *predict(pt)) for pt in POINTS]
+
+
+def test_the_points_name_the_model_parts_and_both_roles():
+    parts = set(pm.load()["parts"])
+    assert {pt["role"] for pt in POINTS} == {"fit", "check"}
+    for pt in POINTS:
+        assert set(pt["cores"]) <= parts, pt
+        assert pt["processors"] > 0 and pt["rate"] > 0
+
+
+@pytest.mark.parametrize("role", ["fit", "check"])
+def test_each_parts_processors_are_predicted(predicted, role):
+    errors = [last.parts[k].cores - c
+              for pt, _, last in predicted if pt["role"] == role for k, c in pt["cores"].items()]
+    rms = math.sqrt(sum(e * e for e in errors) / len(errors))
+    assert rms <= PROCESSORS_RMS[role], f"{role}: {rms:.3f} processors"
+
+
+@pytest.mark.parametrize("role", ["fit", "check"])
+def test_the_pass_verdicts_are_predicted(predicted, role):
+    rows = [(pt, v) for pt, v, _ in predicted if pt["role"] == role]
+    wrong = [(pt["sweep"], pt["block"], pt["rate"], pt["passed"], v.bound) for pt, v in rows if v.ok != pt["passed"]]
+    assert 1 - len(wrong) / len(rows) >= VERDICTS[role], wrong

@@ -1,15 +1,16 @@
+# SPDX-FileCopyrightText: 2026 The IndustryFlow contributors
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 # The performance model's parameters (ADR-0051; scripts/performance_model.py), identified from the probes of
-# the reference deployment: 4 processors at 3.1 GHz, 7765 MiB, main 7320ad31. Sweep 6 (2026-12-01: rates 450
-# to 900 readings/s, 1 to 3 ingestion processes, 2 to 4 processors as cpusets), sweep 7 (2026-12-01: rates 300
-# to 750, 1 and 2 ingestion processes, 0 to 2 processors taken by busy loops, the ingestion service's memory
-# 60 to 98 MiB), every container's cgroup each 2 s, the ingestion service's own request times, the detector's
-# lag each 5 s; the admission runs of 2026-12-01 (bounds 25 to 250 in flight, 1050 readings/s offered);
-# sweep 8 (2026-12-01: the edge at 0.25 to 4 processors, clients keeping their connections or opening one per
-# reading, 150 to 750 readings/s; the edge's memory and connections each second); sweep 9 (2026-12-02: 1 to
-# 3 alert worker members on a three-partition topic, 450 to 900 readings/s, 64 sensors; the host's own
-# processor time outside the containers each run).
-# Processor and contention from sweep 7, checked on sweep 6; latency and the detector's wait fitted on two of
-# the three processor counts and checked on the third, each way.
+# the reference deployment: 4 processors at 3.1 GHz, 7765 MiB. Each part's processor, wait, batching and the
+# ingest p95 from sweep 10 (2026-12-02/03, main 127f7d41: rates 0 to 900 readings/s, 1 to 3 ingestion
+# processes, 1 to 3 alert worker members, 0 to 2 processors taken by busy loops, 11 and 64 sensors; every
+# container's cgroup and the host's processor time each second, by a probe taking 0.014 processors),
+# its points in deploy/performance-points.toml with the ones held out. The edge's connections from sweep 8
+# (2026-12-01: the edge at 0.25 to 4 processors, clients keeping their connections or opening one per
+# reading, 150 to 750 readings/s); the mean latency and the admission's tail from the admission runs of
+# 2026-12-01 (bounds 25 to 250 in flight, 1050 readings/s offered).
 # Each part's memory at the reference rate is the resource budget's (deploy/host-memory.toml, ADR-0050);
 # what it adds with its rate, its queue and its connections is here.
 #
@@ -18,10 +19,11 @@
 #              memory is the budget's reference host_mib).
 # [criteria]   the pass criteria: the ingest p95 at the device (capacity.md); a consumer keeps up while
 #              its lag grows less than lag_growth_per_second.
-# [contention] burst: the share of the busy processor time that competes at once (the host as c servers,
-#              M/M/c waiting at that share).
+# [host]       outside: the processors the host spends outside the parts (its kernel, the container
+#              runtime, its own services), the same at every rate (0.37 +- 0.01).
 # [latency]    the ingest path's latency at the device, mean and p95: a base, and per stage (each process,
-#              the stream's acknowledgement) the milliseconds its x / (1 - x) waiting costs; the edge's, its
+#              the stream's acknowledgement) the milliseconds its x / (1 - x) waiting costs; p95_free_ms, the
+#              milliseconds over the processors left free (the host's queue as it fills); the edge's, its
 #              workers' M/M/c waiting (sweep 8, 300 and 450 new connections/s on 4 processors); tail, the p95
 #              over the mean of a backlog's time while the path holds its bound (2.6 to 2.9 at bounds 25 to
 #              100); refusal_ms, the median time a refusal takes at the device (47 to 58 ms).
@@ -35,21 +37,25 @@
 #              connections per second the edge was checked at on a host it was not fitted on (its stage
 #              was fitted on sweep 8 and is not checked yet: a fleet that opens connections is an
 #              extrapolation). [checked.processes]: the most processes of each count the model was checked
-#              at. The alert worker's members were measured at 1 to 3 (sweep 9): past one member's rate the
-#              4-processor host had no processor free (0.01 idle, the probes taking 0.66), and 2 or 3 members
-#              carried what one did (620 to 700 readings/s) while the model gave them processor time the host
-#              did not; a count past 1 is an extrapolation.
-# [parts.<p>]  services: the budget's services the part is. rest, work: essential processor time at rest
-#              and per reading, in processors of the reference host; rest_per_process: each process beyond
-#              the first; rest_per_ingest_process: each ingest process it serves; over: the share of the
-#              free processor it takes beyond them (Spark's batches, polling), which serves no reading, at
-#              most over_max processors (Spark batches more readings at once when it gets less);
-#              work_refused: per refused reading; per_process: the processors one of its processes can use;
+#              at (sweep 10: 1 to 3 of each; the 4-processor host had no processor to spare for more
+#              members, which added their rest and their wait on each other and carried no more).
+#              processors_min: the parts' processors were checked on cpusets of 2 and 3 processors (block K),
+#              the latency was not, since the host's own processes kept the processors outside the cpuset.
+# [parts.<p>]  services: the budget's services the part is. Its processors, in processors of the reference
+#              host: rest; rest_per_process, each process beyond the first; rest_per_ingest_process, each
+#              ingest process it serves; on, while it has input, processor that serves no reading and that
+#              it gives way when the host is short (Spark's planning of each micro-batch: 0.95 with the host
+#              free, 0.49 beside two busy loops, every reading stored all the same); work, per reading;
+#              work_refused, per refused reading; batch, per batch it sends or fetches, its batches one per
+#              cycle once a cycle holds a reading (batch_rate cycles per second, divided by (1 + its wait)
+#              ** batch_stretch: a part that waits collects more per batch; batch_per_process, a cycle in
+#              each process). Its wait: stall_scale * (the processor time the host is asked for / its
+#              processors) ** stall_exponent * processes ** stall_process_exponent, per second of its
+#              processor time (cpu.pressure). per_process: the processors one of its processes can use;
 #              var: the variable carrying its process count; wait_s: per message, the wall time its member
-#              waits on a store; ack_s: per reading, the stream's acknowledgement stage; stall_base,
-#              stall_scale: its processor wait per second of its processor time, at no contention and per
-#              unit of the host's; path: edge or ingest for the ingest path's parts, none for a consumer of
-#              the stream. memory_per_rate_kib, memory_per_item_kib, memory_per_connection_kib: what one
+#              waits on a store; ack_s: per reading, the stream's acknowledgement stage; path: edge or
+#              ingest for the ingest path's parts, none for a consumer of the stream.
+#              memory_per_rate_kib, memory_per_item_kib, memory_per_connection_kib: what one
 #              reading/s, one reading in flight or queued (the ingestion service: 13 MiB more at 100 in
 #              flight than at 25) and one connection add; memory_hot_share: the
 #              share of it the part touches (an edge connection: 39 to 41 KiB held idle, whatever its TLS
@@ -69,22 +75,23 @@ measured = 2026-12-01
 p95_ms = 500
 lag_growth_per_second = 12.5
 
-[contention]
-burst = 0.5
-measured = 2026-12-01
+[host]
+outside = 0.366
+measured = 2026-12-03
 
 [latency]
 mean_base_ms = 8.8
 mean_process_ms = 6.2
 mean_ack_ms = 16.1
-p95_base_ms = 0.0
-p95_process_ms = 25.4
-p95_ack_ms = 52.3
+p95_base_ms = 18.2
+p95_process_ms = 0.0
+p95_ack_ms = 20.9
+p95_free_ms = 5.1
 mean_edge_ms = 2550
 p95_edge_ms = 5400
 tail = 2.9
 refusal_ms = 50
-measured = 2026-12-01
+measured = 2026-12-03
 
 [memory]
 headroom = 1.10
@@ -98,95 +105,103 @@ stream = "kafka"
 reading_interval_s = 0.67
 
 [checked]
-processors_min = 2
+processors_min = 4
 processors_max = 4
-rate_max = 1050
+rate_max = 900
 new_connections_max = 0
-measured = 2026-12-02
+measured = 2026-12-03
 
 [checked.processes]
 INGESTION_WORKERS = 3
-ALERT_DETECTOR_WORKERS = 1
+ALERT_DETECTOR_WORKERS = 3
 
 [parts.ingestion-edge]
 services = ["ingestion-edge"]
 path = "edge"
 rest = 0.0
-work = 0.00034
+work = 0.0003788
 work_connection = 0.0022
-over = 0.009
-stall_base = 0.76
-stall_scale = 2.6
+stall_scale = 0.9343
 memory_per_connection_kib = 40
 memory_per_slot_kib = 0.16
 descriptors_own = 15
-measured = 2026-12-01
+stall_exponent = 1.991
+measured = 2026-12-03
 
 [parts.ingestion-service]
 services = ["ingestion-service"]
 path = "ingest"
 var = "INGESTION_WORKERS"
 per_process = 1.0
-rest = 0.015
-rest_per_process = 0.076
-work = 0.000873
+rest = 0.037
+rest_per_process = 0.0033
+work = 0.00083
 work_refused = 0.0
-over = 0.044
-stall_base = 0.22
-stall_scale = 1.73
+stall_scale = 0.271
 memory_per_item_kib = 180
-measured = 2026-12-01
+batch = 0.00145
+batch_rate = 133
+batch_stretch = 2.24
+stall_exponent = 3.91
+stall_process_exponent = 0.52
+batch_per_process = true
+measured = 2026-12-03
 
 [parts.kafka]
 services = ["kafka", "zookeeper"]
-rest = 0.083
-rest_per_ingest_process = 0.030
+rest = 0.04736
+rest_per_ingest_process = 0.0
 work = 0.0
-over = 0.018
 ack_s = 0.000648
-stall_base = 0.52
-stall_scale = 2.07
-measured = 2026-12-01
+stall_scale = 0.5904
+batch = 0.001144
+batch_rate = 518.3
+batch_stretch = 4.349
+stall_exponent = 1.985
+measured = 2026-12-03
 
 [parts.stream-engines]
 services = ["spark-streaming", "spark-aggregations"]
 cpu_shares = 256
-rest = 0.25
-work = 0.00027
-over = 1.0
-over_max = 0.20
-stall_base = 0.53
-stall_scale = 4.16
-measured = 2026-12-01
+rest = 0.031
+work = 0.0
+stall_scale = 0.7782
+on = 0.8937
+stall_exponent = 4.105
+measured = 2026-12-03
 
 [parts.timescaledb]
 services = ["timescaledb"]
-rest = 0.040
-work = 0.000117
-over = 0.003
-stall_base = 0.16
-stall_scale = 1.78
-measured = 2026-12-01
+rest = 0.03258
+work = 0.000104
+stall_scale = 0.2946
+on = 0.04882
+stall_exponent = 4.563
+measured = 2026-12-03
 
 [parts.alert-service-detector]
 services = ["alert-service-detector"]
 var = "ALERT_DETECTOR_WORKERS"
 per_process = 1.0
-rest = 0.125
-rest_per_process = 0.059
+rest = 0.0592
+rest_per_process = 0.1112
 connections_role = "alert_service_user"
 connections_first = 5
 connections_per_process = 2
-work = 0.000657
-wait_s = 0.0006
-over = 0.044
-stall_base = 0.14
-stall_scale = 1.69
-measured = 2026-12-02
+work = 0.000479
+stall_scale = 0.267
+batch = 0.002168
+batch_rate = 172.6
+batch_stretch = 1.319
+stall_exponent = 4.13
+stall_process_exponent = 0.72
+measured = 2026-12-03
 
 [parts.rest-of-platform]
 services = []
-rest = 0.225
-work = 0.000139
-over = 0.015
-measured = 2026-12-01
+rest = 0.1314
+work = 0.0001108
+on = 0.1504
+stall_scale = 0.8071
+stall_exponent = 1.923
+measured = 2026-12-03

@@ -18,15 +18,17 @@ Dynamics, per second (a fluid model):
 
     arrivals    the offered rate at the ingest path; past its bound the rest is refused; each consumer
                 receives what the ingest path served
-    contention  the host's state: how long runnable work waits for a processor, from the processors its
-                parts used (M/M/c waiting at the bursty share of them); each part waits its own share of
-                it (its threads' wait on each other, and its scale of the host's)
-    demand      each part's essential processor time: rest + work * (arrivals + backlog), at most its
+    contention  the host's state: the processor time its parts and its own processes ask for over its
+                processors; each part waits a power of it per second of its own processor time
+    demand      each part's essential processor time: rest, per batch (a batch closes each cycle, so past
+                one reading per cycle the batches stay at one per cycle, the cycle stretched by the part's
+                own wait) and work * (arrivals + backlog), at most its
                 processes times what one process can run while it is not waiting, and its limit; a refusal
                 costs its own work
-    share       the processors (count times speed) shared by weight among the essential demands
-                (water-filling); what is left is taken by the parts' elastic overhead (Spark's batches,
-                polling), which costs no reading
+    share       the processors (count times speed) less the host's own, shared by weight among the
+                essential demands and what a part takes while it has input that serves no reading (Spark's
+                planning, given way when the host is short) (water-filling); what is left is taken by the
+                parts' elastic overhead, which costs no reading
     memory      base + per reading/s * rate + per queued item * queue; above its memory limit the rest sits
                 in swap, up to the swap limit, past which the part is killed; the share of its memory in
                 swap is the share of its processor it waits on memory
@@ -63,6 +65,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 MODEL = ROOT / "deploy" / "performance-model.toml"
 TICK = 1.0          # seconds per step
 SETTLE = 240        # steps to a steady state
+FREE_MIN = 0.02     # processors: the least the host is seen idle when its parts take all (sweep 10: 0.03)
 
 
 BUDGET = ROOT / "deploy" / "host-memory.toml"
@@ -204,6 +207,7 @@ class State:
     active_connections: float = 0.0
     connections_refused: float = 0.0
     free_cores: float = 0.0
+    offered: float = 0.0
     parts: dict = field(default_factory=dict)
 
 
@@ -239,20 +243,47 @@ def _erlang_c(c: int, offered: float) -> float:
     return at / (below + at)
 
 
-def contention(model: dict, host: Host, used: float) -> float:
-    """The host's contention state: how long runnable work waits for a processor per unit of its own time, at
-    ``used`` processors busy. The parts' processor time arrives in bursts, of which ``burst`` of the busy
-    share competes at once (M/M/c waiting at the bursty share)."""
-    c = max(1, int(host.processors))
-    burst = float(model["contention"]["burst"])
-    u = min(max(used, 0.0) / host.processors, 0.999) * burst
-    return _erlang_c(c, c * u) / (c * (1 - u))
+def contention(model: dict, host: Host, offered: float) -> float:
+    """The host's contention state: the processor time its parts and its own processes ask for, ``offered``
+    (what they get and what they wait for, busy loops included), over its processors. It passes 1 when more is
+    asked than the host has."""
+    return max(offered, 0.0) / host.processors
 
 
-def stall(p: dict, g: float) -> float:
-    """A part's processor wait per second of its own processor time under the host's contention ``g``: what
-    its own threads wait on each other, and its share of the host's."""
-    return float(p.get("stall_base", 0.0)) + float(p.get("stall_scale", 0.0)) * g
+def outside(model: dict, host: Host) -> float:
+    """The processors the host spends outside the parts (its kernel, the container runtime), at its speed."""
+    return float(model.get("host", {}).get("outside", 0.0)) / host.speed
+
+
+def batches(p: dict, want: float, r: float, processes: int = 1) -> float:
+    """The batches per second a part sends or fetches at ``want`` readings/s: each batch closes after its
+    cycle, so at a low rate a reading is its own batch and past it the batches stay at one per cycle; the
+    part's own processor wait ``r`` stretches the cycle (batch_rate / (1 + r) ** batch_stretch cycles per
+    second), so a part that waits collects more readings per batch and spends less per reading. A part whose
+    processes each batch on their own (batch_per_process: each ingestion process its own producer) has a cycle
+    in each."""
+    cycle = float(p.get("batch_rate", 0.0)) / (1.0 + max(r, 0.0)) ** float(p.get("batch_stretch", 0.0))
+    if p.get("batch_per_process"):
+        cycle *= max(processes, 1)
+    return cycle * (1.0 - math.exp(-want / cycle)) if cycle > 0 and want > 0 else 0.0
+
+
+def essential(p: dict, a: "Allotment", n_ingest: int, want: float, r: float) -> float:
+    """A part's processor time apart from its work per reading that its service needs: at rest and per batch."""
+    return rest(p, a, n_ingest) + float(p.get("batch", 0.0)) * batches(p, want, r, a.processes)
+
+
+def on(p: dict, want: float) -> float:
+    """The processor a part takes while it has input that serves no reading (Spark's planning of each
+    micro-batch): it competes by weight, and a part given less of it keeps up all the same."""
+    return float(p.get("on", 0.0)) if want > 0 else 0.0
+
+
+def stall(p: dict, g: float, processes: int = 1) -> float:
+    """A part's processor wait per second of its own processor time at the host's contention ``g``: a power of
+    it, and of its own processes, which wait on each other (stall_process_exponent)."""
+    return (float(p.get("stall_scale", 0.0)) * max(g, 0.0) ** float(p.get("stall_exponent", 1.0))
+            * max(processes, 1) ** float(p.get("stall_process_exponent", 0.0)))
 
 
 RETRY_INTERVALS = (1, 2, 5, 10, 20, 30, 60, 120, 300, 600)
@@ -344,9 +375,9 @@ def step(model: dict, host: Host, allot: dict, rate: float, prev: State | None) 
     stream = model["ingest"]["stream"]
     n_ingest = allot[ingest].processes
 
-    # The host's contention, from the processor its parts used the second before (a state, ADR-0051 dec 1).
-    g = contention(model, host, sum(ps.cores for ps in prev.parts.values()) if prev else 0.0)
-    r = {k: stall(p, g) for k, p in parts.items()}
+    # The host's contention, from the processor its parts asked for the second before (a state, ADR-0051 dec 1).
+    g = contention(model, host, prev.offered if prev else 0.0)
+    r = {k: stall(p, g, allot[k].processes) for k, p in parts.items()}
 
     # The edge terminates at most what the processor it got allows (the second before: its share by weight
     # and what was free); past that, clients wait in the kernel's accept queue, outside the platform. Of
@@ -399,7 +430,8 @@ def step(model: dict, host: Host, allot: dict, rate: float, prev: State | None) 
         a = allot[k]
         want = arrivals[k] + (pq[k] / TICK if p.get("path") is None else 0.0)
         refused = s.refused if p.get("path") in ("edge", "ingest") else 0.0
-        d = rest(p, a, n_ingest) + float(p["work"]) * want + float(p.get("work_refused", 0.0)) * refused
+        d = (essential(p, a, n_ingest, want, r[k]) + on(p, want) + float(p["work"]) * want
+             + float(p.get("work_refused", 0.0)) * refused)
         if p.get("path") == "edge":
             d += float(p.get("work_connection", 0.0)) * (new_connection_share(model, allot) * s.admitted
                                                           + new_retry_share(allot, model) * s.refused)
@@ -407,13 +439,17 @@ def step(model: dict, host: Host, allot: dict, rate: float, prev: State | None) 
         wall = float(p.get("wait_s", 0.0))
         if wall > 0:
             w = float(p["work"]) / host.speed
-            c = min(c, rest(p, a, n_ingest) / host.speed + a.processes * w / (w * (1 + r[k]) + wall))
+            c = min(c, (essential(p, a, n_ingest, want, r[k]) + on(p, want)) / host.speed
+                    + a.processes * w / (w * (1 + r[k]) + wall))
         if a.cpu_limit is not None:
             c = min(c, a.cpu_limit)
         cap[k] = c
         need[k] = d / host.speed
         demand[k] = min(need[k], c)
-    total = host.processors
+    total = host.processors - outside(model, host)
+    # What the parts ask the host for: each at most what its processes can run at once, however long its queue.
+    s.offered = sum(min(need[k], allot[k].processes * float(parts[k].get("per_process", math.inf))) for k in parts) \
+        + outside(model, host)
     got = _water_fill(demand, {k: allot[k].weight for k in parts}, total)
     free = total - sum(got.values())
     over = _water_fill({k: min(float(parts[k].get("over", 0.0)) * free, float(parts[k].get("over_max", math.inf)),
@@ -452,7 +488,8 @@ def step(model: dict, host: Host, allot: dict, rate: float, prev: State | None) 
         if ps.killed:
             effective = 0.0
         work = float(p["work"])
-        cpu_rate = max(0.0, effective - rest(p, a, n_ingest)) / work if work > 0 else math.inf
+        want = arrivals[k] + (pq[k] / TICK if p.get("path") is None else 0.0)
+        cpu_rate = max(0.0, effective - essential(p, a, n_ingest, want, r[k])) / work if work > 0 else math.inf
         wall = float(p.get("wait_s", 0.0))
         wall_rate = a.processes / (work * (1 + r[k]) / host.speed + wall) if wall > 0 else math.inf
         if p.get("path") == "ingest":
@@ -495,7 +532,7 @@ def step(model: dict, host: Host, allot: dict, rate: float, prev: State | None) 
     # Past the processor the edge gets its clients queue without bound in the kernel, outside the platform.
     s.p95_ms = (math.inf if s.outside > 1e-6 * max(rate, 1.0) else
                 float(lat["p95_base_ms"]) + stage_p95 + float(lat["tail"]) * backlog_ms
-                + float(lat["p95_edge_ms"]) * f_edge)
+                + float(lat["p95_edge_ms"]) * f_edge + float(lat.get("p95_free_ms", 0.0)) / max(s.free_cores, FREE_MIN))
     # The edge's connections: every request the clients hold, admitted ones for their latency, refused ones
     # for the time a refusal takes; and the connections the clients keep open between requests, at most one
     # for each reading taken within the keepalive time.
