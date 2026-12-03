@@ -9,6 +9,7 @@ budget's guards)."""
 from __future__ import annotations
 
 import copy
+import math
 import sys
 
 import pytest
@@ -21,8 +22,9 @@ MODEL = {
     "reference": {"work_per_processor": 1000.0},
     "reference_rate": 500,
     "criteria": {"p95_ms": 500, "lag_growth_per_second": 5.0},
-    "latency": {"mean_base_ms": 10, "mean_process_ms": 6, "mean_wait_ms": 30, "mean_wait_exponent": 3.0, "p95_base_ms": 0,
-                "p95_process_ms": 25, "p95_wait_ms": 100, "p95_wait_exponent": 3.0, "mean_edge_ms": 2500, "p95_edge_ms": 5000,
+    "latency": {"mean_base_ms": 10, "mean_process_ms": 6, "mean_wait_ms": 30, "mean_wait_exponent": 3.0,
+                "p95_base_ms": 0, "p95_process_ms": 25, "p95_wait_ms": 100, "p95_wait_exponent": 3.0,
+                "mean_edge_ms": 2500, "p95_edge_ms": 5000,
                 "tail": 3.0, "refusal_ms": 50},
     "memory": {"headroom": 1.1, "swap_slowdown": 1.0},
     "ingest": {"part": "ingest", "edge": "edge", "stream": "stream", "reading_interval_s": 0.5},
@@ -295,3 +297,20 @@ def test_the_alert_worker_s_pools_are_the_model_s():
     assert (first, other) == (int(detector["connections_first"]), int(detector["connections_per_process"]))
     limit = pm.role_limit(detector["connections_role"])
     assert first + other * (int(detector["processes_max"]) - 1) <= limit
+
+
+def test_a_pooled_fleet_opens_connections_as_its_readings_in_flight_grow_and_idle_ones_close():
+    m = model()
+    m["pool"] = {"per_in_flight": 2.0, "lifetime_s": 4.0, "max_per_rate": 1.0}
+    prev = pm.State(rate=100.0, admitted=100.0, stage_mean_ms=0.0)
+    assert pm.pool(m, 100.0, prev) == (0.0, 0.0)                       # devices keep their own connection
+    m["ingest"]["fleet"] = "pooled"
+    need = 2.0 * 100.0 * float(m["latency"]["mean_base_ms"]) / 1000
+    assert pm.pool(m, 100.0, prev) == pytest.approx((need, need))      # grows at once: each a handshake
+    prev.pool = need
+    held, opened = pm.pool(m, 100.0, prev)                             # steady: survivors e^(-1/4), the rest new
+    assert held == pytest.approx(need) and opened == pytest.approx(need * (1 - math.exp(-0.25)))
+    prev.pool, prev.admitted = 10 * need, 0.0
+    assert pm.pool(m, 100.0, prev) == pytest.approx((10 * need * math.exp(-0.25), 0.0))   # idle ones close
+    prev.admitted, prev.stage_mean_ms = 100.0, 1e6
+    assert pm.pool(m, 100.0, prev)[0] == pytest.approx(100.0)          # at most max_per_rate per reading/s
