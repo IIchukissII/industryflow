@@ -16,20 +16,24 @@
 #              time.
 # [memory]     headroom over a part's peak state; swap_slowdown: the wait per share of memory in swap.
 # [ingest]     the ingest path's parts; reading_interval_s: the reference fleet's time between two readings of
-#              one device.
+#              one device; fleet: devices (each keeps its own connection) or pooled (clients multiplex readings
+#              over pools of connections, [pool]).
+# [pool]       a pooled fleet's clients: per_in_flight connections per reading in flight at the device, at most
+#              max_per_rate per reading/s offered; an idle connection closes after lifetime_s (survivors
+#              e^(-1/lifetime_s) per second); each new one a handshake at the edge (work_connection). Measured
+#              with the edge's keepalive 1.5 s and clients of 60 readings/s and 64 connections each.
 # [checked]    the processors, rates, new connections per second and process counts the model was checked
 #              over; outside them a result is an extrapolation.
 # [parts.<p>]  services: the budget's services the part is. Processors (reference host): rest, rest_per_process
-#              (each process beyond the first), rest_per_ingest_process, on (while it has input, given way when
-#              the host is short), work (per reading), work_in_flight (per reading in flight, saturating at
-#              in_flight_scale), work_refused, work_connection (per new connection), batch (per batch;
-#              batch_rate cycles per second over (1 + its wait) ** batch_stretch; batch_per_process). Wait per
-#              processor-second: stall_scale * contention ** stall_exponent * processes **
+#              (each process beyond the first), rest_per_ingest_process, on (while it has input, given way when the
+#              host is short), work (per reading), work_refused, work_connection (per new connection), batch (per
+#              batch; batch_rate cycles per second over (1 + its wait) ** batch_stretch; batch_per_process). Wait
+#              per processor-second: stall_scale * contention ** stall_exponent * processes **
 #              stall_process_exponent. per_process: processors one process can use; var: its process count's
-#              variable; wait_s: a member's wall time on a store per message; ack_s: the stream's
-#              acknowledgement per reading; path: edge, ingest or none. Memory: memory_per_rate_kib,
-#              memory_per_item_kib, memory_per_connection_kib, memory_hot_share, memory_per_slot_kib;
-#              descriptors_own: an edge worker's own descriptors; cpu_shares: a service's processor share.
+#              variable; wait_s: a member's wall time on a store per message; ack_s: the stream's acknowledgement
+#              per reading; path: edge, ingest or none. Memory: memory_per_rate_kib, memory_per_item_kib,
+#              memory_per_connection_kib, memory_hot_share, memory_per_slot_kib; descriptors_own: an edge worker's
+#              own descriptors; cpu_shares: a service's processor share.
 
 [reference]
 work_per_processor = 104000
@@ -46,14 +50,14 @@ outside = 0.366
 measured = 2026-12-03
 
 [latency]
-mean_base_ms = 19.26
+mean_base_ms = 19.16
 mean_process_ms = 0.6273
-mean_wait_ms = 26.56
-mean_wait_exponent = 2.456
+mean_wait_ms = 26.62
+mean_wait_exponent = 2.465
 p95_base_ms = 24.57
 p95_process_ms = 3.572
 p95_wait_ms = 113.4
-p95_wait_exponent = 2.734
+p95_wait_exponent = 2.735
 mean_edge_ms = 2550
 p95_edge_ms = 5400
 tail = 2.9
@@ -70,6 +74,13 @@ part = "ingestion-service"
 edge = "ingestion-edge"
 stream = "kafka"
 reading_interval_s = 0.67
+fleet = "devices"
+
+[pool]
+per_in_flight = 2.412
+lifetime_s = 3.595
+max_per_rate = 1.067
+measured = 2026-12-03
 
 [checked]
 processors_min = 4
@@ -86,15 +97,13 @@ ALERT_DETECTOR_WORKERS = 3
 services = ["ingestion-edge"]
 path = "edge"
 rest = 0.0
-work = 0.0003204
-work_in_flight = 0.0000017877
-in_flight_scale = 228
+work = 0.0003205
 work_connection = 0.0022
-stall_scale = 0.9513
+stall_scale = 0.9531
 memory_per_connection_kib = 40
 memory_per_slot_kib = 0.16
 descriptors_own = 15
-stall_exponent = 1.899
+stall_exponent = 1.898
 measured = 2026-12-03
 
 [parts.ingestion-service]
@@ -104,13 +113,13 @@ var = "INGESTION_WORKERS"
 per_process = 1.0
 rest = 0.03113
 rest_per_process = 0.003275
-work = 0.0008006
+work = 0.000802
 work_refused = 0.0
 stall_scale = 0.2828
 memory_per_item_kib = 180
 batch = 0.001257
-batch_rate = 212.6
-batch_stretch = 3.049
+batch_rate = 212.8
+batch_stretch = 3.048
 stall_exponent = 4.05
 stall_process_exponent = 0.5041
 batch_per_process = true
@@ -122,10 +131,10 @@ rest = 0.03565
 rest_per_ingest_process = 0.0
 work = 0.0
 ack_s = 0.000648
-stall_scale = 0.6401
+stall_scale = 0.6399
 batch = 0.001055
-batch_rate = 597.4
-batch_stretch = 4.326
+batch_rate = 597.5
+batch_stretch = 4.325
 stall_exponent = 2.394
 measured = 2026-12-03
 
@@ -134,9 +143,9 @@ services = ["spark-streaming", "spark-aggregations"]
 cpu_shares = 256
 rest = 0.031
 work = 0.0
-stall_scale = 0.8175
-on = 0.8956
-stall_exponent = 3.983
+stall_scale = 0.8173
+on = 0.8964
+stall_exponent = 3.984
 measured = 2026-12-03
 
 [parts.timescaledb]
@@ -152,25 +161,26 @@ measured = 2026-12-03
 services = ["alert-service-detector"]
 var = "ALERT_DETECTOR_WORKERS"
 per_process = 1.0
-rest = 0.04679
+rest = 0.0468
+on = 0.005423
 rest_per_process = 0.1339
 connections_role = "alert_service_user"
 connections_first = 5
 connections_per_process = 2
-work = 0.0003522
-stall_scale = 0.2885
-batch = 0.001685
-batch_rate = 305.1
-batch_stretch = 1.413
+work = 0.0003526
+stall_scale = 0.2884
+batch = 0.001688
+batch_rate = 304.7
+batch_stretch = 1.412
 stall_exponent = 4.654
 stall_process_exponent = 0.6918
 measured = 2026-12-03
 
 [parts.rest-of-platform]
 services = []
-rest = 0.1685
-work = 0.0001388
-on = 0.09158
+rest = 0.1686
+work = 0.0001389
+on = 0.0916
 stall_scale = 0.789
 stall_exponent = 1.336
 measured = 2026-12-03

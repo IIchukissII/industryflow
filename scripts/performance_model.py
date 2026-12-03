@@ -191,6 +191,8 @@ class State:
     outside: float = 0.0
     connections: float = 0.0
     active_connections: float = 0.0
+    pool: float = 0.0
+    handshakes: float = 0.0
     connections_refused: float = 0.0
     free_cores: float = 0.0
     offered: float = 0.0
@@ -319,25 +321,37 @@ def held_connections(model: dict, allot: dict, taken: float) -> float:
     return taken * min(float(model["ingest"]["reading_interval_s"]), k)
 
 
-def edge_per_reading(model: dict, allot: dict, first: float = 1.0, in_flight: float = 0.0) -> float:
-    """The edge's processor time per reading it takes: its own work, more with every reading in flight in
-    the platform's stages, the ingest path's per refusal, and a new
+def edge_per_reading(model: dict, allot: dict, first: float = 1.0) -> float:
+    """The edge's processor time per reading it takes: its own work, the ingest path's per refusal, and a new
     connection's handshake for the share of readings that arrive on one. Of the readings taken, ``first``
     are first attempts; a refused device's retry comes back within the keepalive on its own connection."""
     e = model["parts"][model["ingest"]["edge"]]
-    return (float(e["work"]) + held_work(e, in_flight)
+    return (float(e["work"])
             + float(model["parts"][model["ingest"]["part"]].get("work_refused", 0.0))
             + float(e.get("work_connection", 0.0)) * (new_connection_share(model, allot) * first
                                                        + new_retry_share(allot, model) * (1 - first)))
 
 
-def held_work(p: dict, in_flight: float) -> float:
-    """A part's processor time per reading for the readings in flight: work_in_flight each, saturating at
-    in_flight_scale: L_s (1 - e^(-L/L_s))."""
-    k, scale = float(p.get("work_in_flight", 0.0)), float(p.get("in_flight_scale", math.inf))
-    if k == 0.0 or in_flight <= 0.0:
-        return 0.0
-    return k * (in_flight if math.isinf(scale) else scale * (1.0 - math.exp(-in_flight / scale)))
+def pooled(model: dict) -> bool:
+    """Whether the fleet's clients multiplex readings over pools of connections ([ingest] fleet = "pooled"),
+    rather than each device keeping its own."""
+    return model["ingest"].get("fleet", "devices") == "pooled"
+
+
+def pool(model: dict, rate: float, prev: "State | None") -> tuple[float, float]:
+    """The connections in the clients' pools and the new ones opened this second (each a handshake at the
+    edge). A pool holds per_in_flight connections per reading in flight in the platform's stages the second
+    before (a backlog's wait and the edge's own queue excluded), at most max_per_rate per reading/s offered;
+    it grows at once and its connections close lifetime_s after they idle (the edge's keepalive included):
+    survivors e^(-1/lifetime_s)."""
+    if not pooled(model) or prev is None:
+        return 0.0, 0.0
+    p = model["pool"]
+    staged = prev.admitted * (float(model["latency"]["mean_base_ms"]) + prev.stage_mean_ms) / 1000
+    need = min(float(p["max_per_rate"]) * rate, float(p["per_in_flight"]) * staged)
+    survive = prev.pool * math.exp(-TICK / float(p["lifetime_s"]))
+    held = max(need, survive)
+    return held, held - survive
 
 
 def rest(p: dict, a: Allotment, ingest_processes: int) -> float:
@@ -381,20 +395,21 @@ def step(model: dict, host: Host, allot: dict, rate: float, prev: State | None) 
     # In steady overload each refusal comes back as a retry: the first attempts are the readings taken less
     # those refused.
     first = 1.0 - (prev.refused / prev.taken if prev and prev.taken > 0 else 0.0)
-    # The readings in flight the second before, in the platform's stages: admitted ones for their mean time
-    # there; a backlog's wait costs the edge nothing.
-    at_device = prev.admitted * (float(lat["mean_base_ms"]) + prev.stage_mean_ms) / 1000 if prev else 0.0
-    per_reading = edge_per_reading(model, allot, first, at_device)
+    # A pooled fleet's clients open connections as their readings in flight grow and as idle ones close:
+    # each a handshake at the edge, before the readings it carries.
+    s.pool, s.handshakes = pool(model, rate, prev)
+    handshake_s = float(parts[edge].get("work_connection", 0.0)) * s.handshakes
+    per_reading = edge_per_reading(model, allot, first)
     if prev:
         asked = {k: prev.parts[k].asked for k in parts}
-        asked[edge] = rate * per_reading / host.speed
+        asked[edge] = (rate * per_reading + handshake_s) / host.speed
         e_cores = _water_fill(asked, {k: allot[k].weight for k in parts},
                               host.processors - outside(model, host))[edge]
     else:
         e_cores = float(host.processors)
     if allot[edge].cpu_limit is not None:
         e_cores = min(e_cores, allot[edge].cpu_limit)
-    taken = min(rate, e_cores * host.speed / per_reading)
+    taken = min(rate, max(0.0, e_cores * host.speed - handshake_s) / per_reading)
     s.outside = rate - taken
     s.taken = taken
     # The readings in flight are the backlog and those in the stages, each for its stage time: the bound
@@ -437,11 +452,11 @@ def step(model: dict, host: Host, allot: dict, rate: float, prev: State | None) 
         want = arrivals[k] + (pq[k] / TICK if p.get("path") is None else 0.0)
         refused = s.refused if p.get("path") in ("edge", "ingest") else 0.0
         d = (essential(p, a, n_ingest, want, r[k]) + on(p, want)
-             + (float(p["work"]) + held_work(p, at_device)) * want
+             + float(p["work"]) * want
              + float(p.get("work_refused", 0.0)) * refused)
         if p.get("path") == "edge":
             d += float(p.get("work_connection", 0.0)) * (new_connection_share(model, allot) * s.admitted
-                                                          + new_retry_share(allot, model) * s.refused)
+                                                          + new_retry_share(allot, model) * s.refused) + handshake_s
         c = a.processes * float(p.get("per_process", math.inf)) / (1 + r[k])
         wall = float(p.get("wait_s", 0.0))
         if wall > 0:
@@ -491,7 +506,8 @@ def step(model: dict, host: Host, allot: dict, rate: float, prev: State | None) 
         # The share of its working memory in swap, times how much a fault costs, is the share of its time it
         # waits on memory.
         hot = float(p.get("memory_hot_share", 1.0))
-        ps.memory_wait = 0.0 if mem <= 0 else min(1.0, hot * ps.swap_mib / mem * float(model["memory"]["swap_slowdown"]))
+        slowdown = float(model["memory"]["swap_slowdown"])
+        ps.memory_wait = 0.0 if mem <= 0 else min(1.0, hot * ps.swap_mib / mem * slowdown)
         effective = got[k] * host.speed * (1 - ps.memory_wait)
         if ps.killed:
             effective = 0.0
@@ -554,13 +570,33 @@ def step(model: dict, host: Host, allot: dict, rate: float, prev: State | None) 
             s.taken -= s.refused - fits
             s.refused = fits
     s.active_connections = (s.admitted * min(inside_ms, 1e6) + s.refused * float(lat["refusal_ms"])) / 1000
-    s.connections = s.active_connections + held_connections(model, allot, s.taken)
+    s.connections = (max(s.active_connections, s.pool) if pooled(model)
+                     else s.active_connections + held_connections(model, allot, s.taken))
     if allot[edge].connections is not None:
         # Past its slots the edge closes idle connections to take new ones; only an active connection
         # without a slot is refused.
         s.connections_refused = max(0.0, s.active_connections - allot[edge].connections)
         s.connections = min(s.connections, max(allot[edge].connections, s.active_connections))
     return s
+
+
+def mean_state(states: list[State]) -> State:
+    """The states' mean, as a probe measures a window: each quantity and each part's averaged over the seconds
+    (a state that cycles, as the clients' pools do near saturation, is compared by its mean)."""
+    n = len(states)
+    m = State(rate=states[-1].rate)
+    for f in ("admitted", "refused", "taken", "in_flight", "backlog", "stage_mean_ms", "inside_ms", "mean_ms",
+              "stage_p95_ms", "p95_ms", "outside", "connections", "active_connections", "pool", "handshakes",
+              "connections_refused", "free_cores", "offered"):
+        setattr(m, f, sum(getattr(x, f) for x in states) / n)
+    for k, last in states[-1].parts.items():
+        ps = PartState()
+        for f in ("cores", "cpu_wait", "asked", "memory_mib", "swap_mib", "memory_wait", "queue", "served",
+                  "utilisation"):
+            setattr(ps, f, sum(getattr(x.parts[k], f) for x in states) / n)
+        ps.killed = any(x.parts[k].killed for x in states)
+        m.parts[k] = ps
+    return m
 
 
 def _settled(a: State, b: State) -> bool:
@@ -616,7 +652,7 @@ def judge(model: dict, states: list[State], *, refusals_allowed: bool = False) -
                 return Verdict(False, f"{k}: falls behind", states)
     if not refusals_allowed and last.refused > 1e-6:
         return Verdict(False, f"{model['ingest']['part']}: bound", states)
-    if last.p95_ms > float(crit["p95_ms"]):
+    if mean_state(tail).p95_ms > float(crit["p95_ms"]):
         waits = {k: ps.cpu_wait + ps.memory_wait for k, ps in last.parts.items()}
         return Verdict(False, f"{max(waits, key=waits.get)}: latency", states)
     return Verdict(True, "", states)
