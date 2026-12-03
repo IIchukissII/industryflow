@@ -22,6 +22,13 @@ POINTS = tomllib.loads((ROOT / "deploy" / "performance-points.toml").read_text()
 # Each part's processors, root mean square over a role's points; the share of its verdicts the model gives.
 PROCESSORS_RMS = {"fit": 0.06, "check": 0.12}
 VERDICTS = {"fit": 0.9, "check": 0.7}
+# The ingest p95 and mean, root mean square of the natural logarithm's error over a role's points the path served in
+# its stages (below LATENCY_SERVED_MS; past it the backlog's time, not the law, sets the p95).
+P95_LOG_RMS = {"fit": 0.3, "check": 1.0}
+MEAN_LOG_RMS = {"fit": 0.2, "check": 1.0}
+LATENCY_SERVED_MS = 2000
+# Each part's share of time waiting for a processor (capped at 1), root mean square over a role's points.
+WAIT_RMS = {"fit": 0.05, "check": 0.2}
 
 
 def predict(pt: dict):
@@ -48,7 +55,7 @@ def test_the_points_name_the_model_parts_and_both_roles():
     assert {pt["role"] for pt in POINTS} == {"fit", "check"}
     for pt in POINTS:
         assert set(pt["cores"]) <= parts, pt
-        assert pt["processors"] > 0 and pt["rate"] > 0
+        assert pt["processors"] > 0 and pt["rate"] >= 0
 
 
 @pytest.mark.parametrize("role", ["fit", "check"])
@@ -64,3 +71,27 @@ def test_the_pass_verdicts_are_predicted(predicted, role):
     rows = [(pt, v) for pt, v, _ in predicted if pt["role"] == role]
     wrong = [(pt["sweep"], pt["block"], pt["rate"], pt["passed"], v.bound) for pt, v in rows if v.ok != pt["passed"]]
     assert 1 - len(wrong) / len(rows) >= VERDICTS[role], wrong
+
+
+@pytest.mark.parametrize("role", ["fit", "check"])
+def test_the_ingest_p95_is_predicted(predicted, role):
+    errors = [math.log(max(last.p95_ms, 1.0)) - math.log(pt["p95_ms"])
+              for pt, _, last in predicted if pt["role"] == role and pt.get("p95_ms", math.inf) < LATENCY_SERVED_MS]
+    rms = math.sqrt(sum(e * e for e in errors) / len(errors))
+    assert rms <= P95_LOG_RMS[role], f"{role}: {rms:.3f}"
+
+
+@pytest.mark.parametrize("role", ["fit", "check"])
+def test_the_ingest_mean_is_predicted(predicted, role):
+    errors = [math.log(max(last.mean_ms, 1.0)) - math.log(pt["mean_ms"])
+              for pt, _, last in predicted if pt["role"] == role and "mean_ms" in pt]
+    rms = math.sqrt(sum(e * e for e in errors) / len(errors))
+    assert rms <= MEAN_LOG_RMS[role], f"{role}: {rms:.3f}"
+
+
+@pytest.mark.parametrize("role", ["fit", "check"])
+def test_each_parts_processor_wait_is_predicted(predicted, role):
+    errors = [min(1.0, last.parts[k].cpu_wait) - w
+              for pt, _, last in predicted if pt["role"] == role for k, w in pt.get("waiting", {}).items()]
+    rms = math.sqrt(sum(e * e for e in errors) / len(errors))
+    assert rms <= WAIT_RMS[role], f"{role}: {rms:.3f}"

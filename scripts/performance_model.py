@@ -14,33 +14,17 @@ Input. The readings offered per second, and each part's allotment: its processes
 limit, its memory and swap limits, and the work it holds at once (the ingest path's bound on readings in
 flight, ADR-0052).
 
-Dynamics, per second (a fluid model):
+Dynamics, per second:
 
-    arrivals    the offered rate at the ingest path; past its bound the rest is refused; each consumer
-                receives what the ingest path served
-    contention  the host's state: the processor time its parts and its own processes ask for over its
-                processors; each part waits a power of it per second of its own processor time
-    demand      each part's essential processor time: rest, per batch (a batch closes each cycle, so past
-                one reading per cycle the batches stay at one per cycle, the cycle stretched by the part's
-                own wait) and work * (arrivals + backlog), at most its
-                processes times what one process can run while it is not waiting, and its limit; a refusal
-                costs its own work
-    share       the processors (count times speed) less the host's own, shared by weight among the
-                essential demands and what a part takes while it has input that serves no reading (Spark's
-                planning, given way when the host is short) (water-filling); what is left is taken by the
-                parts' elastic overhead, which costs no reading
-    memory      base + per reading/s * rate + per queued item * queue; above its memory limit the rest sits
-                in swap, up to the swap limit, past which the part is killed; the share of its memory in
-                swap is the share of its processor it waits on memory
-    service     what its effective processor does, at most what its processes' wall time per item allows:
-                a consumer that waits on a store per message spends its work, stretched by its processor
-                wait, and the store's wait on each; every ingest process waits on the stream's
-                acknowledgement, one stage they share
-    queue       backlog += arrivals - served; the ingest path's latency is two stages, each process and the
-                acknowledgement, each waiting x / (1 - x) at its utilisation, and its backlog over its
-                throughput (Little's law) at the measured tail
-    edge        its connections: every request in flight from the clients, admitted or refused, times the
-                time it is held; its memory grows with them
+    contention  the processor time the parts and the host ask for, over its processors; each part waits a
+                power of it per second of its own processor time
+    demand      each part's rest, per batch and per reading, at most what its processes can run and its limit
+    share       the processors less the host's own, shared by weight (water-filling)
+    memory      base, per process, per rate, per queued item; above the limit in swap, past the swap limit killed
+    service     what its processor and its processes' wall time allow
+    queue       backlog += arrivals - served
+    latency     mean and p95 at the device ([latency])
+    edge        its processor share, the readings it takes, admits and refuses, its connections
 
 The part whose state stops the deployment meeting the pass criteria bounds it; the evaluation searches the
 allotments and takes those meeting the criteria at the operator's objective with the least of the host
@@ -65,7 +49,8 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 MODEL = ROOT / "deploy" / "performance-model.toml"
 TICK = 1.0          # seconds per step
 SETTLE = 240        # steps to a steady state
-FREE_MIN = 0.02     # processors: the least the host is seen idle when its parts take all (sweep 10: 0.03)
+WAIT_PIVOT = 0.25   # the edge's waiting share at which [latency] *_wait_ms is given (a pivot: the scale and
+                    # its exponent fitted apart)
 
 
 BUDGET = ROOT / "deploy" / "host-memory.toml"
@@ -179,6 +164,7 @@ class Allotment:
 class PartState:
     cores: float = 0.0
     cpu_wait: float = 0.0
+    asked: float = 0.0                   # processors it asked for, at most what its processes run
     memory_mib: float = 0.0
     swap_mib: float = 0.0
     memory_wait: float = 0.0
@@ -333,15 +319,25 @@ def held_connections(model: dict, allot: dict, taken: float) -> float:
     return taken * min(float(model["ingest"]["reading_interval_s"]), k)
 
 
-def edge_per_reading(model: dict, allot: dict, first: float = 1.0) -> float:
-    """The edge's processor time per reading it takes: its own work, the ingest path's per refusal, and a
-    new connection's handshake for the share of readings that arrive on one. Of the readings taken,
-    ``first`` are first attempts; a refused device's retry comes back within the keepalive on its own
-    connection."""
+def edge_per_reading(model: dict, allot: dict, first: float = 1.0, in_flight: float = 0.0) -> float:
+    """The edge's processor time per reading it takes: its own work, more with every reading in flight in
+    the platform's stages, the ingest path's per refusal, and a new
+    connection's handshake for the share of readings that arrive on one. Of the readings taken, ``first``
+    are first attempts; a refused device's retry comes back within the keepalive on its own connection."""
     e = model["parts"][model["ingest"]["edge"]]
-    return (float(e["work"]) + float(model["parts"][model["ingest"]["part"]].get("work_refused", 0.0))
+    return (float(e["work"]) + held_work(e, in_flight)
+            + float(model["parts"][model["ingest"]["part"]].get("work_refused", 0.0))
             + float(e.get("work_connection", 0.0)) * (new_connection_share(model, allot) * first
                                                        + new_retry_share(allot, model) * (1 - first)))
+
+
+def held_work(p: dict, in_flight: float) -> float:
+    """A part's processor time per reading for the readings in flight: work_in_flight each, saturating at
+    in_flight_scale: L_s (1 - e^(-L/L_s))."""
+    k, scale = float(p.get("work_in_flight", 0.0)), float(p.get("in_flight_scale", math.inf))
+    if k == 0.0 or in_flight <= 0.0:
+        return 0.0
+    return k * (in_flight if math.isinf(scale) else scale * (1.0 - math.exp(-in_flight / scale)))
 
 
 def rest(p: dict, a: Allotment, ingest_processes: int) -> float:
@@ -379,16 +375,26 @@ def step(model: dict, host: Host, allot: dict, rate: float, prev: State | None) 
     g = contention(model, host, prev.offered if prev else 0.0)
     r = {k: stall(p, g, allot[k].processes) for k, p in parts.items()}
 
-    # The edge terminates at most what the processor it got allows (the second before: its share by weight
-    # and what was free); past that, clients wait in the kernel's accept queue, outside the platform. Of
-    # what it takes, what fits under the ingest path's bound is admitted, the rest refused.
-    e_cores = (prev.parts[edge].cores + prev.free_cores) if prev else float(host.processors)
-    if allot[edge].cpu_limit is not None:
-        e_cores = min(e_cores, allot[edge].cpu_limit)
+    # The edge terminates at most what the processor it wins allows: its share by weight against what the
+    # other parts asked for the second before; past that, clients wait in the kernel's accept queue, outside
+    # the platform. Of what it takes, what fits under the ingest path's bound is admitted, the rest refused.
     # In steady overload each refusal comes back as a retry: the first attempts are the readings taken less
     # those refused.
     first = 1.0 - (prev.refused / prev.taken if prev and prev.taken > 0 else 0.0)
-    taken = min(rate, e_cores * host.speed / edge_per_reading(model, allot, first))
+    # The readings in flight the second before, in the platform's stages: admitted ones for their mean time
+    # there; a backlog's wait costs the edge nothing.
+    at_device = prev.admitted * (float(lat["mean_base_ms"]) + prev.stage_mean_ms) / 1000 if prev else 0.0
+    per_reading = edge_per_reading(model, allot, first, at_device)
+    if prev:
+        asked = {k: prev.parts[k].asked for k in parts}
+        asked[edge] = rate * per_reading / host.speed
+        e_cores = _water_fill(asked, {k: allot[k].weight for k in parts},
+                              host.processors - outside(model, host))[edge]
+    else:
+        e_cores = float(host.processors)
+    if allot[edge].cpu_limit is not None:
+        e_cores = min(e_cores, allot[edge].cpu_limit)
+    taken = min(rate, e_cores * host.speed / per_reading)
     s.outside = rate - taken
     s.taken = taken
     # The readings in flight are the backlog and those in the stages, each for its stage time: the bound
@@ -430,7 +436,8 @@ def step(model: dict, host: Host, allot: dict, rate: float, prev: State | None) 
         a = allot[k]
         want = arrivals[k] + (pq[k] / TICK if p.get("path") is None else 0.0)
         refused = s.refused if p.get("path") in ("edge", "ingest") else 0.0
-        d = (essential(p, a, n_ingest, want, r[k]) + on(p, want) + float(p["work"]) * want
+        d = (essential(p, a, n_ingest, want, r[k]) + on(p, want)
+             + (float(p["work"]) + held_work(p, at_device)) * want
              + float(p.get("work_refused", 0.0)) * refused)
         if p.get("path") == "edge":
             d += float(p.get("work_connection", 0.0)) * (new_connection_share(model, allot) * s.admitted
@@ -461,6 +468,7 @@ def step(model: dict, host: Host, allot: dict, rate: float, prev: State | None) 
         a = allot[k]
         ps = PartState()
         ps.cores = got[k] + over[k]
+        ps.asked = demand[k]
         ps.cpu_wait = ps.cores * r[k] + max(0.0, need[k] - got[k])
         # Memory: its base, what the rate adds, what its queue holds.
         q_items = pq[k] if p.get("path") is None else (held if p.get("path") == "ingest" else 0.0)
@@ -503,25 +511,26 @@ def step(model: dict, host: Host, allot: dict, rate: float, prev: State | None) 
             ps.queue = max(0.0, pq[k] + (arrivals[k] - ps.served) * TICK)
         s.parts[k] = ps
 
-    # The ingest path: its backlog is what it could not serve; its latency, two stages and the backlog. Each
-    # process at its utilisation (its demand stretched by its processor wait over its processes), the
-    # stream's acknowledgement at its own (the admitted readings, each its ack_s, stretched the same way),
-    # each an M/G/1-like wait, plus the backlog's time (Little's law), at the measured tail for the p95.
+    # The ingest path: its backlog is what it could not serve. Its latency, mean and p95 each: a base, each
+    # process's wait x / (1 - x) at its utilisation (its demand stretched by its processor wait over its
+    # processes), the share of time the edge waits for a processor, to a power, and the backlog's time
+    # (the p95 at the measured tail).
     i = s.parts[ingest]
     s.backlog = max(0.0, backlog + (admitted - i.served) * TICK)
     i.queue = s.backlog
     thru = max(i.served, 1e-9)
-    ack = float(parts[stream].get("ack_s", 0.0))
     x_process = need[ingest] * (1 + r[ingest]) / (allot[ingest].processes * float(parts[ingest]["per_process"]))
-    x_ack = admitted * ack * (1 + r[stream]) / host.speed
-    f_process, f_ack = _queueing(x_process), _queueing(x_ack)
-    stage_mean = float(lat["mean_process_ms"]) * f_process + float(lat["mean_ack_ms"]) * f_ack
-    stage_p95 = float(lat["p95_process_ms"]) * f_process + float(lat["p95_ack_ms"]) * f_ack
+    f_process = _queueing(x_process)
+    # The share of time the edge waits for a processor, at most all of it (a cgroup's cpu.pressure "some").
+    waiting = min(1.0, s.parts[edge].cpu_wait)
+    stage_mean = (float(lat["mean_process_ms"]) * f_process
+                  + float(lat["mean_wait_ms"]) * (waiting / WAIT_PIVOT) ** float(lat["mean_wait_exponent"]))
+    stage_p95 = (float(lat["p95_process_ms"]) * f_process
+                 + float(lat["p95_wait_ms"]) * (waiting / WAIT_PIVOT) ** float(lat["p95_wait_exponent"]))
     backlog_ms = 1000 * s.backlog / thru
     s.in_flight = s.backlog + admitted * stage_mean / 1000
     s.stage_mean_ms, s.stage_p95_ms = stage_mean, stage_p95
-    # The edge, one worker per processor: an M/M/c stage at its demand stretched by its processor wait
-    # (sweep 8: its handshakes saturate it, the wait growing four times from 300 to 450 new connections/s).
+    # The edge, one worker per processor: an M/M/c stage at its demand stretched by its processor wait.
     workers = max(1, int(host.processors))
     f_edge = _workers_queueing(workers, need[edge] * (1 + r[edge]) / workers)
     # A request waiting for an edge worker waits in its accept queue, bounded by the slots; the time a
@@ -532,7 +541,7 @@ def step(model: dict, host: Host, allot: dict, rate: float, prev: State | None) 
     # Past the processor the edge gets its clients queue without bound in the kernel, outside the platform.
     s.p95_ms = (math.inf if s.outside > 1e-6 * max(rate, 1.0) else
                 float(lat["p95_base_ms"]) + stage_p95 + float(lat["tail"]) * backlog_ms
-                + float(lat["p95_edge_ms"]) * f_edge + float(lat.get("p95_free_ms", 0.0)) / max(s.free_cores, FREE_MIN))
+                + float(lat["p95_edge_ms"]) * f_edge)
     # The edge's connections: every request the clients hold, admitted ones for their latency, refused ones
     # for the time a refusal takes; and the connections the clients keep open between requests, at most one
     # for each reading taken within the keepalive time.
@@ -709,7 +718,7 @@ def worker_share(total: float, workers: int) -> int:
 
 def edge_ceiling(model: dict, host: Host, allot: dict, cores: float | None = None) -> float:
     """The most requests per second the edge can take with ``cores`` (every processor when None), at its
-    processor time per reading. Past it, clients wait in the kernel's queue."""
+    processor time per reading with none in flight. Past it, clients wait in the kernel's queue."""
     return min(cores or host.processors, host.processors) * host.speed / edge_per_reading(model, allot)
 
 
