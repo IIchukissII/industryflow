@@ -6,6 +6,9 @@
 # pre-signing, the shared store for capability resolution. The live MLflow/S3 path is
 # cluster-validated (see README / issue #19).
 fastapi==0.165.0
+# fastapi's telemetry calls opentelemetry's get_logger with the 1.45 signature; 1.46 changed it and
+# every request 500s. Bump with fastapi.
+opentelemetry-api==1.45.3
 uvicorn==0.54.0
 httpx==0.28.1
 redis==8.2.0
