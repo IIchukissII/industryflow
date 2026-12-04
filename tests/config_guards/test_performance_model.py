@@ -83,11 +83,11 @@ def test_a_part_short_of_processor_waits_and_falls_behind():
 
 
 def test_a_member_waiting_on_a_store_bounds_its_rate_whatever_the_processors():
-    # One member: 1 / (0.3 ms + 1 ms) = 769 messages/s, however many processors, and the lag the criteria
-    # let grow.
+    # One member: its time at rest (0.1 s of each second) leaves 0.9 s for messages, 0.9 / (0.3 ms + 1 ms) = 692
+    # messages/s, however many processors, and the lag the criteria let grow.
     m = model()
     rate, bound = pm.capacity(m, pm.Host(16), pm.allotment(m, {"W": 4}, pm.Host(16)))
-    assert 700 < rate <= 769 + m["criteria"]["lag_growth_per_second"] and bound.startswith("consumer")
+    assert 650 < rate <= 692 + m["criteria"]["lag_growth_per_second"] and bound.startswith("consumer")
     states = last(m, pm.Host(16), {"W": 4}, 900)
     assert states[-1].parts["consumer"].cores < 0.5, "a waiting member does not use the processor it waits beside"
 

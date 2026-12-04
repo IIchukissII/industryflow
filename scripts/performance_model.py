@@ -354,6 +354,14 @@ def pool(model: dict, rate: float, prev: "State | None") -> tuple[float, float]:
     return held, held - survive
 
 
+def walled(p: dict, a: "Allotment", fixed: float, r: float, host: Host) -> float:
+    """The readings per second a part's processes serve when each waits ``wait_s`` on a store per reading: a
+    process's second is its processor time, the wait for it (``r`` per processor-second) and its stores' waits,
+    so its time at rest and per batch (``fixed`` processors) leaves the rest for its readings."""
+    w = float(p["work"]) / host.speed
+    return max(0.0, a.processes - fixed * (1 + r)) / (w * (1 + r) + float(p["wait_s"]))
+
+
 def rest(p: dict, a: Allotment, ingest_processes: int) -> float:
     """A part's processor time at rest: its own, each process beyond the first, each ingest process it
     serves (the stream's broker holds a producer per ingest process)."""
@@ -446,7 +454,7 @@ def step(model: dict, host: Host, allot: dict, rate: float, prev: State | None) 
     # Essential processor demand, capped by processes and limits: a process runs at most its share of a
     # processor while it is not waiting for one; a member waiting on a store per message uses the processor
     # only for its work's share of its time.
-    demand, cap, need = {}, {}, {}
+    demand, cap, need, own = {}, {}, {}, {}
     for k, p in parts.items():
         a = allot[k]
         want = arrivals[k] + (pq[k] / TICK if p.get("path") is None else 0.0)
@@ -460,18 +468,19 @@ def step(model: dict, host: Host, allot: dict, rate: float, prev: State | None) 
         c = a.processes * float(p.get("per_process", math.inf)) / (1 + r[k])
         wall = float(p.get("wait_s", 0.0))
         if wall > 0:
-            w = float(p["work"]) / host.speed
-            c = min(c, (essential(p, a, n_ingest, want, r[k]) + on(p, want)) / host.speed
-                    + a.processes * w / (w * (1 + r[k]) + wall))
+            fixed = (essential(p, a, n_ingest, want, r[k]) + on(p, want)) / host.speed
+            c = min(c, fixed + float(p["work"]) / host.speed * walled(p, a, fixed, r[k], host))
+        # What its processes can run, by their processor share and their waits on stores, before any limit.
+        own[k] = c
         if a.cpu_limit is not None:
             c = min(c, a.cpu_limit)
         cap[k] = c
         need[k] = d / host.speed
         demand[k] = min(need[k], c)
     total = host.processors - outside(model, host)
-    # What the parts ask the host for: each at most what its processes can run at once, however long its queue.
-    s.offered = sum(min(need[k], allot[k].processes * float(parts[k].get("per_process", math.inf))) for k in parts) \
-        + outside(model, host)
+    # What the parts ask the host for: each at most what its processes can run at once and wait for, however
+    # long its queue.
+    s.offered = sum(min(need[k], own[k] * (1 + r[k])) for k in parts) + outside(model, host)
     got = _water_fill(demand, {k: allot[k].weight for k in parts}, total)
     free = total - sum(got.values())
     over = _water_fill({k: min(float(parts[k].get("over", 0.0)) * free, float(parts[k].get("over_max", math.inf)),
@@ -484,7 +493,9 @@ def step(model: dict, host: Host, allot: dict, rate: float, prev: State | None) 
         ps = PartState()
         ps.cores = got[k] + over[k]
         ps.asked = demand[k]
-        ps.cpu_wait = ps.cores * r[k] + max(0.0, need[k] - got[k])
+        # Its wait for a processor: stalled while running, and what its processes could run but were not given;
+        # past what they can run a part waits on its own stores, not on a processor.
+        ps.cpu_wait = ps.cores * r[k] + max(0.0, min(need[k], own[k]) - got[k])
         # Memory: its base, what the rate adds, what its queue holds.
         q_items = pq[k] if p.get("path") is None else (held if p.get("path") == "ingest" else 0.0)
         mem = (float(p["memory_base_mib"])
@@ -515,7 +526,8 @@ def step(model: dict, host: Host, allot: dict, rate: float, prev: State | None) 
         want = arrivals[k] + (pq[k] / TICK if p.get("path") is None else 0.0)
         cpu_rate = max(0.0, effective - essential(p, a, n_ingest, want, r[k])) / work if work > 0 else math.inf
         wall = float(p.get("wait_s", 0.0))
-        wall_rate = a.processes / (work * (1 + r[k]) / host.speed + wall) if wall > 0 else math.inf
+        fixed = (essential(p, a, n_ingest, want, r[k]) + on(p, want)) / host.speed
+        wall_rate = walled(p, a, fixed, r[k], host) if wall > 0 else math.inf
         if p.get("path") == "ingest":
             # Each reading waits for the stream's acknowledgement, a stage every ingest process shares.
             ack = float(parts[stream].get("ack_s", 0.0))
