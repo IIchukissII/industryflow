@@ -6,6 +6,9 @@
 # the model over an API — the Anthropic SDK for Claude, the OpenAI SDK for any OpenAI-compatible
 # endpoint (Mistral, or a model server on the operator's own host).
 fastapi==0.165.0
+# fastapi's telemetry calls opentelemetry's get_logger with the 1.45 signature; 1.46 changed it and
+# every request 500s. Bump with fastapi.
+opentelemetry-api==1.45.3
 uvicorn==0.54.0
 httpx==0.28.1
 langgraph==1.2.24
