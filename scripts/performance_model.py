@@ -44,6 +44,7 @@ import re
 import time
 import tomllib
 from dataclasses import dataclass, field
+from statistics import NormalDist
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 MODEL = ROOT / "deploy" / "performance-model.toml"
@@ -373,6 +374,34 @@ def walled(p: dict, a: "Allotment", fixed: float, r: float, host: Host) -> float
     return max(0.0, a.processes - fixed * (1 + r)) / (w * (1 + r) + float(p["wait_s"]))
 
 
+def member_share(model: dict, rate: float, members: int) -> float:
+    """The busiest member's share of a keyed consumer's readings over an even share (ADR-0005 dec 7): each
+    sensor's readings go to the partition its key hashes to, a partition per member, so the members carry
+    unequal counts of sensors. A layout measured for the fleet (``[ingest] member_share``) is taken as it is;
+    otherwise the layout at ``[criteria] member_share_quantile`` of fleets of its sensors, the readings' sensors
+    each reading once per ``reading_interval_s`` unless ``[ingest] sensors`` names them: a member's count of
+    sensors about normal, the busiest of ``members``."""
+    if members <= 1:
+        return 1.0
+    ing = model["ingest"]
+    if ing.get("member_share"):
+        return float(ing["member_share"])
+    sensors = max(1.0, float(ing.get("sensors") or rate * float(ing["reading_interval_s"])))
+    q = float(model["criteria"]["member_share_quantile"])
+    z = NormalDist().inv_cdf(q ** (1 / members))
+    whole = math.ceil(sensors / members) / (sensors / members)
+    return min(float(members), max(whole, 1 + z * math.sqrt((members - 1) / sensors)))
+
+
+def keyed(arrivals: float, queued: float, wall_rate: float, members: int, share: float) -> float:
+    """What a keyed consumer's members serve when together they serve at most ``wall_rate``, each a
+    ``members``-th of it: the busiest takes ``share`` times an even share of the ``arrivals`` and holds what is
+    ``queued`` (the backlog of the partitions that fall behind), the others take the rest."""
+    busiest = share * arrivals / members + queued
+    return min(busiest, wall_rate / members) + min(arrivals - share * arrivals / members,
+                                                   wall_rate * (members - 1) / members)
+
+
 def rest(p: dict, a: Allotment, ingest_processes: int) -> float:
     """A part's processor time at rest: its own, each process beyond the first, each ingest process it
     serves (the stream's broker holds a producer per ingest process)."""
@@ -493,7 +522,11 @@ def step(model: dict, host: Host, allot: dict, rate: float, prev: State | None) 
         wall = float(p.get("wait_s", 0.0))
         if wall > 0:
             fixed = (essential(p, a, n_ingest, want, r[k]) + on(p, want)) / host.speed
-            c = min(c, fixed + float(p["work"]) / host.speed * walled(p, a, fixed, r[k], host))
+            w_rate = walled(p, a, fixed, r[k], host)
+            if p.get("keyed") and a.processes > 1:
+                share = member_share(model, rate, a.processes)
+                w_rate = keyed(arrivals[k], pq[k] / TICK, w_rate, a.processes, share)
+            c = min(c, fixed + float(p["work"]) / host.speed * w_rate)
         # What its processes can run, by their processor share and their waits on stores, before any limit.
         own[k] = c
         if a.cpu_limit is not None:
@@ -553,6 +586,9 @@ def step(model: dict, host: Host, allot: dict, rate: float, prev: State | None) 
         fixed = (essential(p, a, n_ingest, want, r[k]) + on(p, want)) / host.speed
         wall_rate = walled(p, a, fixed, r[k], host) if wall > 0 else math.inf
         want = arrivals[k] + (pq[k] / TICK if p.get("path") is None else 0.0)
+        if p.get("keyed") and a.processes > 1:
+            wall_rate = keyed(arrivals[k], pq[k] / TICK, wall_rate, a.processes,
+                              member_share(model, rate, a.processes))
         ps.served = min(want, cpu_rate, wall_rate)
         ps.utilisation = need[k] / cap[k] if cap[k] > 0 else math.inf
         if p.get("path") is None:

@@ -4,7 +4,7 @@
 
 """The performance model against the measured points (ADR-0051 dec 6; deploy/performance-points.toml): the
 points it was fitted on and, held out, those it was checked against. Each part's processors and the pass
-verdict, predicted for the point's rate, processes, busy loops and probe."""
+verdict, predicted for the point's rate, processes, busy loops, sensors and probe."""
 
 from __future__ import annotations
 
@@ -50,6 +50,10 @@ def predict(pt: dict):
     model.setdefault("host", {})["outside"] = float(model["host"].get("outside", 0.0)) + pt["outside_extra"]
     # The points' clients: load generators multiplexing readings over pools of connections.
     model["ingest"]["fleet"] = "pooled"
+    # Their sensors, and the busiest alert worker member's share of them as Kafka's hash laid them out.
+    model["ingest"]["sensors"] = pt["sensors"]
+    if "member_share" in pt:
+        model["ingest"]["member_share"] = pt["member_share"]
     if pt["busy_loops"]:
         # Busy loops: a part that asks for one processor each, at the default weight, and serves nothing.
         model["parts"]["busy-loops"] = {"services": [], "rest": float(pt["busy_loops"]), "work": 0.0,
