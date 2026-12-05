@@ -100,8 +100,14 @@ def test_a_key_holding_another_shape_counts_as_no_reading():
     assert snap == {} and as_of is None
 
 
-def _commands(store) -> int:
-    return sum(v["calls"] for k, v in store.info("commandstats").items() if k != "cmdstat_info")
+# A connection's own commands when a client opens it, and this test's reads of the statistics.
+CONNECTION = ("cmdstat_hello", "cmdstat_client", "cmdstat_select", "cmdstat_info", "cmdstat_config", "cmdstat_ping")
+
+
+def _commands(store) -> dict:
+    """The store's commands since the statistics were reset, by name, the connections' own left out."""
+    return {k.removeprefix("cmdstat_"): v["calls"] for k, v in store.info("commandstats").items()
+            if not k.startswith(CONNECTION)}
 
 
 def test_a_reading_is_one_write_and_a_snapshot_one_read_whatever_the_sensors():
@@ -114,8 +120,8 @@ def test_a_reading_is_one_write_and_a_snapshot_one_read_whatever_the_sensors():
             asyncio.run(fs.store_reading(CO_A, EQ, name, _at(1), 1.0))
         store.config_resetstat()
         asyncio.run(fs.store_reading(CO_A, EQ, "s0", _at(1), 2.0))
-        assert _commands(store) == 1
+        assert _commands(store) == {"set": 1}
         store.config_resetstat()
         snap, _ = asyncio.run(fs.get_current_snapshot(CO_A, EQ, names, max_age_seconds=300, now=NOW))
-        assert _commands(store) == 1
+        assert _commands(store) == {"mget": 1}
     assert len(snap) == 20
