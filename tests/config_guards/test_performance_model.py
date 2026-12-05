@@ -92,6 +92,38 @@ def test_a_member_waiting_on_a_store_bounds_its_rate_whatever_the_processors():
     assert states[-1].parts["consumer"].cores < 0.5, "a waiting member does not use the processor it waits beside"
 
 
+def _keyed(**changes):
+    return model(parts__consumer__var="D", parts__consumer__keyed=True, criteria__member_share_quantile=0.95,
+                 **changes)
+
+
+def test_the_busiest_member_of_a_keyed_consumer_bounds_its_members():
+    # Two members on 16 processors, the part's time at rest (0.1 s of each second) shared: evenly loaded they
+    # serve (2 - 0.1) / (0.3 ms + 1 ms) = 1461 messages/s; with the busiest carrying 1.25 times an even share,
+    # it falls behind at 1461 / 1.25.
+    even, _ = pm.capacity(_keyed(ingest__member_share=1.0), pm.Host(16),
+                          pm.allotment(_keyed(), {"W": 4, "D": 2}, pm.Host(16)))
+    skewed, bound = pm.capacity(_keyed(ingest__member_share=1.25), pm.Host(16),
+                                pm.allotment(_keyed(), {"W": 4, "D": 2}, pm.Host(16)))
+    assert 1400 < even <= 1461 + 5
+    assert skewed == pytest.approx(even / 1.25, rel=0.02) and bound.startswith("consumer")
+
+
+def test_the_busiest_members_share_falls_with_the_fleets_sensors():
+    m = _keyed()
+    assert pm.member_share(m, 900, 1) == 1.0
+    # 64 sensors over 2 and 3 members: the layout of 19 fleets in 20 (simulated over Kafka's hash: 1.25, 1.36).
+    assert pm.member_share(_keyed(ingest__sensors=64), 900, 2) == pytest.approx(1.25, abs=0.02)
+    assert pm.member_share(_keyed(ingest__sensors=64), 900, 3) == pytest.approx(1.36, abs=0.03)
+    # The fleet's sensors from the rate: a sensor a reading every reading_interval_s.
+    assert pm.member_share(m, 128, 2) == pytest.approx(pm.member_share(_keyed(ingest__sensors=64), 0, 2))
+    assert pm.member_share(m, 4000, 2) < pm.member_share(m, 400, 2) < pm.member_share(m, 40, 2)
+    # One sensor: one member carries every reading.
+    assert pm.member_share(_keyed(ingest__sensors=1), 0, 2) == 2.0
+    # A measured layout is taken as it is.
+    assert pm.member_share(_keyed(ingest__member_share=1.125), 900, 2) == 1.125
+
+
 def test_the_bound_refuses_past_it_and_keeps_the_admitted_latency():
     m = model()
     h = pm.Host(4)

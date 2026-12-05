@@ -8,7 +8,9 @@
 #
 # [reference]  work_per_processor: the calibration's work per processor per second on the reference host; its
 #              processors and swap.
-# [criteria]   p95_ms: the ingest p95 at the device; lag_growth_per_second: the most a consumer's lag may grow.
+# [criteria]   p95_ms: the ingest p95 at the device; lag_growth_per_second: the most a consumer's lag may grow;
+#              member_share_quantile: the share of fleets whose layout of sensors over a keyed consumer's members
+#              its members are sized for.
 # [host]       outside: the processors the host spends outside the parts.
 # [latency]    mean and p95 at the device: *_base_ms; *_process_ms per x / (1 - x) of each ingestion process;
 #              *_wait_ms at the edge's processor wait share 0.25, to *_wait_exponent; *_edge_ms per M/M/c wait
@@ -16,8 +18,8 @@
 #              time.
 # [memory]     headroom over a part's peak state; swap_slowdown: the wait per share of memory in swap.
 # [ingest]     the ingest path's parts; reading_interval_s: the reference fleet's time between two readings of
-#              one device; fleet: devices (each keeps its own connection) or pooled (clients multiplex readings
-#              over pools of connections, [pool]).
+#              one device, each device one sensor; fleet: devices (each keeps its own connection) or pooled
+#              (clients multiplex readings over pools of connections, [pool]).
 # [pool]       a pooled fleet's clients: u requests under way need u + spread * u ** spread_exponent connections,
 #              at most max_per_rate per reading/s offered (the clients' own limit); a connection no request uses
 #              closes after lifetime_s idle; each new one a handshake at the edge (work_connection). Measured
@@ -32,7 +34,8 @@
 #              stall_process_exponent. per_process: processors one process can use; var: its process count's
 #              variable; wait_s: a member's wall time on a store per message, measured, not fitted (a member's second is its processor
 #              time, its wait for one and these waits, its time at rest and per batch included); path: edge,
-#              ingest or none. Memory: memory_per_rate_kib, memory_per_item_kib,
+#              ingest or none; keyed: its processes are members of one group, each owning the partitions its
+#              readings' sensors hash to (ADR-0005 dec 7), so the busiest carries more than an even share. Memory: memory_per_rate_kib, memory_per_item_kib,
 #              memory_per_connection_kib, memory_hot_share, memory_per_slot_kib; descriptors_own: an edge worker's
 #              own descriptors; cpu_shares: a service's processor share.
 
@@ -45,6 +48,7 @@ measured = 2026-12-05
 [criteria]
 p95_ms = 500
 lag_growth_per_second = 12.5
+member_share_quantile = 0.95
 
 [host]
 outside = 0.366
@@ -162,6 +166,7 @@ measured = 2026-12-05
 [parts.alert-service-detector]
 services = ["alert-service-detector"]
 var = "ALERT_DETECTOR_WORKERS"
+keyed = true
 per_process = 1.0
 rest = 0.0445
 on = 0.005404
