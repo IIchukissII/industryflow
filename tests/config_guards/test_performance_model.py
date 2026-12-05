@@ -27,7 +27,7 @@ MODEL = {
                 "mean_edge_ms": 2500, "p95_edge_ms": 5000,
                 "tail": 3.0, "refusal_ms": 50},
     "memory": {"headroom": 1.1, "swap_slowdown": 1.0},
-    "ingest": {"part": "ingest", "edge": "edge", "stream": "stream", "reading_interval_s": 0.5},
+    "ingest": {"part": "ingest", "edge": "edge", "reading_interval_s": 0.5},
     "checked": {"processors_min": 2, "processors_max": 4, "rate_max": 1000, "new_connections_max": 300},
     "parts": {
         "edge": {"services": ["edge"], "path": "edge", "rest": 0.0, "work": 0.0002, "work_connection": 0.002,
@@ -39,7 +39,7 @@ MODEL = {
                    "memory_base_mib": 60, "cold_mib": 50, "memory_per_process_mib": 50, "measured_processes": 1,
                    "memory_per_item_kib": 200},
         "stream": {"services": ["stream"], "rest": 0.3, "work": 0.0002, "over": 1.0, "over_max": 0.5,
-                   "ack_s": 0.0005, "stall_scale": 2.0, "stall_exponent": 2.0,
+                   "stall_scale": 2.0, "stall_exponent": 2.0,
                    "memory_base_mib": 500, "cold_mib": 100},
         "consumer": {"services": ["consumer"], "per_process": 1.0, "rest": 0.1, "work": 0.0003, "wait_s": 0.001,
                      "over": 0.0, "stall_scale": 1.7, "stall_exponent": 2.0, "memory_base_mib": 40, "cold_mib": 20},

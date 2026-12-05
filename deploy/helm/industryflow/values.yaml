@@ -1002,7 +1002,7 @@ measuredResources:
     alert-service-detector: { requests: { memory: 68Mi }, limits: { memory: 135Mi } }
     api-gateway: { requests: { memory: 182Mi }, limits: { memory: 254Mi } }
     frontend: { requests: { memory: 22Mi }, limits: { memory: 28Mi } }
-    ingestion-service: { requests: { memory: 93Mi }, limits: { memory: 154Mi } }
+    ingestion-service: { requests: { memory: 93Mi }, limits: { memory: 155Mi } }
     kafka: { requests: { memory: 567Mi }, limits: { memory: 995Mi } }
     kafka-exporter: { requests: { memory: 34Mi }, limits: { memory: 37Mi } }
     minio: { requests: { memory: 407Mi }, limits: { memory: 488Mi } }
