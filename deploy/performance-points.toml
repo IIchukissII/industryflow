@@ -3,28 +3,27 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
 # The measured points the performance model (ADR-0051; deploy/performance-model.toml) is fitted on and checked
-# against (dec 6), on the reference deployment: 4 processors at 3.1 GHz, 7765 MiB. Sweep 10 (2026-12-02/03,
-# main 127f7d41): rates 0 to 900 readings/s, 1 to 3 ingestion processes, 1 to 3 alert worker members, 0 to 2
-# processors taken by busy loops, 11 and 64 sensors, the containers on a cpuset of 2 and 3 processors (block
-# K), every container's cgroup and the host's processor time and pressure each second by a probe taking 0.014
-# processors. Sweep 9 (2026-12-02): 1 to 3 members, 450 to 900 readings/s, its probe taking 0.66 processors
-# outside the parts.
+# against (dec 6), on the reference deployment: 4 processors at 3.1 GHz, 7765 MiB. Sweep 14 (2026-12-05, main
+# e53a9214): rates 0 to 900 readings/s, 1 to 3 ingestion processes, 1 to 3 alert worker members, 0 to 2
+# processors taken by busy loops, 64 sensors, every container's cgroup and the host's processor time and
+# pressure each second by a probe taking about 0.02 processors.
 #
-# role: fit, the parameters were fitted on it; check, held out (the ladder repeated after the others, block
-# K, sweep 9). passed: no refusal past 0.1 %, the detector's lag growing at most [criteria]
-# lag_growth_per_second, the ingest p95 within [criteria] p95_ms. lag_growth: the detector's lag growth per
-# second; a point run twice (its first run refused a reading) has its first run's. processors: the containers'
-# (block K: their cpuset, while the host's own processes ran on all 4). outside_extra: processors taken outside the parts
-# beyond [host] outside: the probe; on a cpuset less the share of [host] outside on the other processors.
-# cores: each part's processors, measured over 70 s. p95_ms, mean_ms (sweep 10): the accepted readings' latency at
-# the device, the window's first 10 s left out (none at rate 0). waiting: each part's share of time waiting for a
-# processor (its cgroup's cpu.pressure "some"). connections (sweep 10): the edge's established connections from
-# the clients, mean over the window. member_share: the busiest alert worker member's share of the readings over an
-# even one, by Kafka's hash of the point's sensors over a partition per member. bistable: measured in one of the
-# edge's two states (sweep 12's l_r900, the same configuration, stormed); not scored.
+# role: fit, the parameters were fitted on it; check, held out (the ladder repeated after the others). passed: no
+# refusal past 0.1 %, the detector's lag growing at most [criteria] lag_growth_per_second, the ingest p95 within
+# [criteria] p95_ms. lag_growth: the detector's lag growth per second; a point run more than once (a
+# refusal or the link) has its first run's. outside_extra: processors taken outside the parts beyond [host] outside: the probe.
+# cores: each part's processors, measured over 70 s. p95_ms, mean_ms: the accepted readings' latency at the
+# device, the window's first 10 s left out (none at rate 0). waiting: each part's share of time waiting for a
+# processor (its cgroup's cpu.pressure "some"). connections: the edge's established connections from the clients,
+# mean over the window. member_share: the busiest alert worker member's share of the readings over an even one,
+# by Kafka's hash of the point's sensors over a partition per member. A run with more than 2 of the pings to the
+# host beside it over 80 ms was repeated, at most twice; a point whose last run still was has no latency or
+# connections (the link's, not the platform's) and its pass is judged on its refusals and lag.
+# bistable: measured in one of the edge's two states (its clients' connections collapsed and stormed back); not
+# scored.
 
 [[point]]
-sweep = 10
+sweep = 14
 block = "A"
 role = "fit"
 rate = 0
@@ -33,16 +32,16 @@ ingestion_workers = 2
 detector_workers = 1
 busy_loops = 0
 sensors = 64
-outside_extra = 0.031
+outside_extra = 0.03
 passed = true
 lag_growth = 0.0
-cores = { "ingestion-service" = 0.041, "ingestion-edge" = 0.0, "kafka" = 0.032, "stream-engines" = 0.031, "timescaledb" = 0.016, "alert-service-detector" = 0.019, "rest-of-platform" = 0.215 }
-waiting = { "ingestion-service" = 0.002, "ingestion-edge" = 0.0, "kafka" = 0.004, "stream-engines" = 0.004, "timescaledb" = 0.0, "alert-service-detector" = 0.001, "rest-of-platform" = 0.013 }
-host_busy = 0.761
-pressure = 0.045
+cores = { "ingestion-service" = 0.041, "ingestion-edge" = 0.0, "kafka" = 0.033, "stream-engines" = 0.028, "timescaledb" = 0.017, "alert-service-detector" = 0.02, "rest-of-platform" = 0.194 }
+waiting = { "ingestion-service" = 0.003, "ingestion-edge" = 0.0, "kafka" = 0.006, "stream-engines" = 0.004, "timescaledb" = 0.001, "alert-service-detector" = 0.002, "rest-of-platform" = 0.017 }
+host_busy = 0.738
+pressure = 0.049
 
 [[point]]
-sweep = 10
+sweep = 14
 block = "A"
 role = "fit"
 rate = 50
@@ -53,17 +52,17 @@ busy_loops = 0
 sensors = 64
 outside_extra = 0.02
 passed = true
-p95_ms = 24.5
-mean_ms = 20.4
-connections = 2.1
-lag_growth = -0.01
-cores = { "ingestion-service" = 0.165, "ingestion-edge" = 0.028, "kafka" = 0.095, "stream-engines" = 0.925, "timescaledb" = 0.085, "alert-service-detector" = 0.174, "rest-of-platform" = 0.298 }
-waiting = { "ingestion-service" = 0.012, "ingestion-edge" = 0.006, "kafka" = 0.022, "stream-engines" = 0.124, "timescaledb" = 0.005, "alert-service-detector" = 0.011, "rest-of-platform" = 0.088 }
-host_busy = 2.14
-pressure = 0.196
+p95_ms = 44.5
+mean_ms = 22.8
+connections = 3.5
+lag_growth = 0.01
+cores = { "ingestion-service" = 0.168, "ingestion-edge" = 0.031, "kafka" = 0.093, "stream-engines" = 0.718, "timescaledb" = 0.087, "alert-service-detector" = 0.137, "rest-of-platform" = 0.272 }
+waiting = { "ingestion-service" = 0.011, "ingestion-edge" = 0.005, "kafka" = 0.017, "stream-engines" = 0.071, "timescaledb" = 0.005, "alert-service-detector" = 0.008, "rest-of-platform" = 0.068 }
+host_busy = 1.863
+pressure = 0.146
 
 [[point]]
-sweep = 10
+sweep = 14
 block = "A"
 role = "fit"
 rate = 100
@@ -74,17 +73,17 @@ busy_loops = 0
 sensors = 64
 outside_extra = 0.02
 passed = true
-p95_ms = 26.2
-mean_ms = 21.1
-connections = 4.1
-lag_growth = 0.0
-cores = { "ingestion-service" = 0.269, "ingestion-edge" = 0.051, "kafka" = 0.132, "stream-engines" = 0.943, "timescaledb" = 0.094, "alert-service-detector" = 0.279, "rest-of-platform" = 0.313 }
-waiting = { "ingestion-service" = 0.025, "ingestion-edge" = 0.014, "kafka" = 0.035, "stream-engines" = 0.149, "timescaledb" = 0.006, "alert-service-detector" = 0.022, "rest-of-platform" = 0.108 }
-host_busy = 2.455
-pressure = 0.245
+p95_ms = 42.0
+mean_ms = 23.3
+connections = 6.7
+lag_growth = 0.01
+cores = { "ingestion-service" = 0.273, "ingestion-edge" = 0.055, "kafka" = 0.133, "stream-engines" = 0.716, "timescaledb" = 0.095, "alert-service-detector" = 0.219, "rest-of-platform" = 0.274 }
+waiting = { "ingestion-service" = 0.021, "ingestion-edge" = 0.012, "kafka" = 0.029, "stream-engines" = 0.113, "timescaledb" = 0.008, "alert-service-detector" = 0.014, "rest-of-platform" = 0.093 }
+host_busy = 2.149
+pressure = 0.198
 
 [[point]]
-sweep = 10
+sweep = 14
 block = "A"
 role = "fit"
 rate = 200
@@ -96,16 +95,16 @@ sensors = 64
 outside_extra = 0.019
 passed = true
 p95_ms = 30.4
-mean_ms = 22.0
-connections = 9.8
-lag_growth = 0.0
-cores = { "ingestion-service" = 0.404, "ingestion-edge" = 0.089, "kafka" = 0.17, "stream-engines" = 0.897, "timescaledb" = 0.101, "alert-service-detector" = 0.417, "rest-of-platform" = 0.318 }
-waiting = { "ingestion-service" = 0.05, "ingestion-edge" = 0.031, "kafka" = 0.052, "stream-engines" = 0.206, "timescaledb" = 0.009, "alert-service-detector" = 0.041, "rest-of-platform" = 0.141 }
-host_busy = 2.766
-pressure = 0.312
+mean_ms = 20.2
+connections = 10.6
+lag_growth = 0.01
+cores = { "ingestion-service" = 0.451, "ingestion-edge" = 0.097, "kafka" = 0.2, "stream-engines" = 0.769, "timescaledb" = 0.101, "alert-service-detector" = 0.362, "rest-of-platform" = 0.283 }
+waiting = { "ingestion-service" = 0.043, "ingestion-edge" = 0.024, "kafka" = 0.049, "stream-engines" = 0.152, "timescaledb" = 0.011, "alert-service-detector" = 0.028, "rest-of-platform" = 0.121 }
+host_busy = 2.632
+pressure = 0.265
 
 [[point]]
-sweep = 10
+sweep = 14
 block = "A"
 role = "fit"
 rate = 300
@@ -114,19 +113,19 @@ ingestion_workers = 2
 detector_workers = 1
 busy_loops = 0
 sensors = 64
-outside_extra = 0.016
+outside_extra = 0.017
 passed = true
-p95_ms = 28.0
-mean_ms = 19.9
-connections = 12.4
-lag_growth = 0.0
-cores = { "ingestion-service" = 0.542, "ingestion-edge" = 0.122, "kafka" = 0.203, "stream-engines" = 0.947, "timescaledb" = 0.114, "alert-service-detector" = 0.532, "rest-of-platform" = 0.329 }
-waiting = { "ingestion-service" = 0.088, "ingestion-edge" = 0.062, "kafka" = 0.076, "stream-engines" = 0.285, "timescaledb" = 0.011, "alert-service-detector" = 0.06, "rest-of-platform" = 0.174 }
-host_busy = 3.162
-pressure = 0.411
+p95_ms = 31.7
+mean_ms = 20.5
+connections = 15.6
+lag_growth = 0.01
+cores = { "ingestion-service" = 0.52, "ingestion-edge" = 0.118, "kafka" = 0.187, "stream-engines" = 0.795, "timescaledb" = 0.115, "alert-service-detector" = 0.369, "rest-of-platform" = 0.29 }
+waiting = { "ingestion-service" = 0.063, "ingestion-edge" = 0.042, "kafka" = 0.06, "stream-engines" = 0.192, "timescaledb" = 0.013, "alert-service-detector" = 0.037, "rest-of-platform" = 0.138 }
+host_busy = 2.75
+pressure = 0.313
 
 [[point]]
-sweep = 10
+sweep = 14
 block = "A"
 role = "fit"
 rate = 400
@@ -135,19 +134,19 @@ ingestion_workers = 2
 detector_workers = 1
 busy_loops = 0
 sensors = 64
-outside_extra = 0.014
+outside_extra = 0.016
 passed = true
-p95_ms = 30.6
-mean_ms = 20.4
-connections = 19.3
-lag_growth = 0.0
-cores = { "ingestion-service" = 0.616, "ingestion-edge" = 0.149, "kafka" = 0.193, "stream-engines" = 0.989, "timescaledb" = 0.134, "alert-service-detector" = 0.581, "rest-of-platform" = 0.359 }
-waiting = { "ingestion-service" = 0.124, "ingestion-edge" = 0.092, "kafka" = 0.08, "stream-engines" = 0.366, "timescaledb" = 0.016, "alert-service-detector" = 0.08, "rest-of-platform" = 0.202 }
-host_busy = 3.389
-pressure = 0.489
+p95_ms = 38.5
+mean_ms = 22.3
+connections = 26.7
+lag_growth = -0.09
+cores = { "ingestion-service" = 0.66, "ingestion-edge" = 0.158, "kafka" = 0.219, "stream-engines" = 0.824, "timescaledb" = 0.125, "alert-service-detector" = 0.458, "rest-of-platform" = 0.306 }
+waiting = { "ingestion-service" = 0.099, "ingestion-edge" = 0.08, "kafka" = 0.083, "stream-engines" = 0.256, "timescaledb" = 0.018, "alert-service-detector" = 0.062, "rest-of-platform" = 0.176 }
+host_busy = 3.114
+pressure = 0.402
 
 [[point]]
-sweep = 10
+sweep = 14
 block = "A"
 role = "fit"
 rate = 500
@@ -158,17 +157,17 @@ busy_loops = 0
 sensors = 64
 outside_extra = 0.015
 passed = true
-p95_ms = 39.2
-mean_ms = 23.3
-connections = 29.6
-lag_growth = -0.01
-cores = { "ingestion-service" = 0.694, "ingestion-edge" = 0.177, "kafka" = 0.178, "stream-engines" = 0.952, "timescaledb" = 0.137, "alert-service-detector" = 0.622, "rest-of-platform" = 0.351 }
-waiting = { "ingestion-service" = 0.162, "ingestion-edge" = 0.122, "kafka" = 0.075, "stream-engines" = 0.398, "timescaledb" = 0.021, "alert-service-detector" = 0.085, "rest-of-platform" = 0.21 }
-host_busy = 3.477
-pressure = 0.525
+p95_ms = 47.4
+mean_ms = 24.0
+connections = 37.0
+lag_growth = -0.37
+cores = { "ingestion-service" = 0.719, "ingestion-edge" = 0.183, "kafka" = 0.212, "stream-engines" = 0.881, "timescaledb" = 0.137, "alert-service-detector" = 0.474, "rest-of-platform" = 0.286 }
+waiting = { "ingestion-service" = 0.123, "ingestion-edge" = 0.107, "kafka" = 0.085, "stream-engines" = 0.317, "timescaledb" = 0.017, "alert-service-detector" = 0.073, "rest-of-platform" = 0.188 }
+host_busy = 3.259
+pressure = 0.45
 
 [[point]]
-sweep = 10
+sweep = 14
 block = "A"
 role = "fit"
 rate = 550
@@ -179,17 +178,17 @@ busy_loops = 0
 sensors = 64
 outside_extra = 0.015
 passed = true
-p95_ms = 42.2
-mean_ms = 24.9
-connections = 31.7
-lag_growth = 0.29
-cores = { "ingestion-service" = 0.698, "ingestion-edge" = 0.176, "kafka" = 0.159, "stream-engines" = 0.955, "timescaledb" = 0.143, "alert-service-detector" = 0.631, "rest-of-platform" = 0.34 }
-waiting = { "ingestion-service" = 0.16, "ingestion-edge" = 0.131, "kafka" = 0.068, "stream-engines" = 0.405, "timescaledb" = 0.022, "alert-service-detector" = 0.088, "rest-of-platform" = 0.204 }
-host_busy = 3.451
-pressure = 0.517
+p95_ms = 47.0
+mean_ms = 24.6
+connections = 40.5
+lag_growth = -0.1
+cores = { "ingestion-service" = 0.745, "ingestion-edge" = 0.194, "kafka" = 0.202, "stream-engines" = 0.905, "timescaledb" = 0.145, "alert-service-detector" = 0.47, "rest-of-platform" = 0.277 }
+waiting = { "ingestion-service" = 0.134, "ingestion-edge" = 0.109, "kafka" = 0.084, "stream-engines" = 0.329, "timescaledb" = 0.019, "alert-service-detector" = 0.074, "rest-of-platform" = 0.185 }
+host_busy = 3.297
+pressure = 0.46
 
 [[point]]
-sweep = 10
+sweep = 14
 block = "A"
 role = "fit"
 rate = 600
@@ -198,19 +197,19 @@ ingestion_workers = 2
 detector_workers = 1
 busy_loops = 0
 sensors = 64
-outside_extra = 0.013
+outside_extra = 0.014
 passed = true
-p95_ms = 67.7
-mean_ms = 29.8
-connections = 53.7
-lag_growth = 0.93
-cores = { "ingestion-service" = 0.77, "ingestion-edge" = 0.218, "kafka" = 0.153, "stream-engines" = 1.006, "timescaledb" = 0.148, "alert-service-detector" = 0.656, "rest-of-platform" = 0.347 }
-waiting = { "ingestion-service" = 0.201, "ingestion-edge" = 0.176, "kafka" = 0.072, "stream-engines" = 0.519, "timescaledb" = 0.026, "alert-service-detector" = 0.11, "rest-of-platform" = 0.235 }
-host_busy = 3.68
-pressure = 0.608
+p95_ms = 58.5
+mean_ms = 27.5
+connections = 49.4
+lag_growth = 0.0
+cores = { "ingestion-service" = 0.796, "ingestion-edge" = 0.21, "kafka" = 0.207, "stream-engines" = 0.911, "timescaledb" = 0.165, "alert-service-detector" = 0.497, "rest-of-platform" = 0.289 }
+waiting = { "ingestion-service" = 0.163, "ingestion-edge" = 0.151, "kafka" = 0.092, "stream-engines" = 0.396, "timescaledb" = 0.03, "alert-service-detector" = 0.092, "rest-of-platform" = 0.212 }
+host_busy = 3.484
+pressure = 0.537
 
 [[point]]
-sweep = 10
+sweep = 14
 block = "A"
 role = "fit"
 rate = 650
@@ -221,17 +220,17 @@ busy_loops = 0
 sensors = 64
 outside_extra = 0.013
 passed = true
-p95_ms = 52.4
-mean_ms = 25.9
-connections = 51.4
-lag_growth = -3.13
-cores = { "ingestion-service" = 0.808, "ingestion-edge" = 0.222, "kafka" = 0.137, "stream-engines" = 1.022, "timescaledb" = 0.155, "alert-service-detector" = 0.669, "rest-of-platform" = 0.354 }
-waiting = { "ingestion-service" = 0.219, "ingestion-edge" = 0.187, "kafka" = 0.064, "stream-engines" = 0.545, "timescaledb" = 0.026, "alert-service-detector" = 0.116, "rest-of-platform" = 0.228 }
-host_busy = 3.729
-pressure = 0.621
+p95_ms = 70.0
+mean_ms = 29.3
+connections = 56.7
+lag_growth = 0.04
+cores = { "ingestion-service" = 0.817, "ingestion-edge" = 0.22, "kafka" = 0.2, "stream-engines" = 0.967, "timescaledb" = 0.16, "alert-service-detector" = 0.496, "rest-of-platform" = 0.293 }
+waiting = { "ingestion-service" = 0.172, "ingestion-edge" = 0.159, "kafka" = 0.091, "stream-engines" = 0.429, "timescaledb" = 0.025, "alert-service-detector" = 0.094, "rest-of-platform" = 0.209 }
+host_busy = 3.504
+pressure = 0.546
 
 [[point]]
-sweep = 10
+sweep = 14
 block = "A"
 role = "fit"
 rate = 700
@@ -242,17 +241,17 @@ busy_loops = 0
 sensors = 64
 outside_extra = 0.013
 passed = true
-p95_ms = 74.6
-mean_ms = 30.4
-connections = 68.9
-lag_growth = 0.06
-cores = { "ingestion-service" = 0.852, "ingestion-edge" = 0.244, "kafka" = 0.127, "stream-engines" = 0.988, "timescaledb" = 0.165, "alert-service-detector" = 0.689, "rest-of-platform" = 0.36 }
-waiting = { "ingestion-service" = 0.233, "ingestion-edge" = 0.21, "kafka" = 0.065, "stream-engines" = 0.564, "timescaledb" = 0.034, "alert-service-detector" = 0.112, "rest-of-platform" = 0.245 }
-host_busy = 3.8
-pressure = 0.648
+p95_ms = 77.6
+mean_ms = 31.5
+connections = 64.8
+lag_growth = 0.14
+cores = { "ingestion-service" = 0.87, "ingestion-edge" = 0.239, "kafka" = 0.208, "stream-engines" = 0.968, "timescaledb" = 0.164, "alert-service-detector" = 0.523, "rest-of-platform" = 0.286 }
+waiting = { "ingestion-service" = 0.198, "ingestion-edge" = 0.183, "kafka" = 0.097, "stream-engines" = 0.456, "timescaledb" = 0.028, "alert-service-detector" = 0.104, "rest-of-platform" = 0.218 }
+host_busy = 3.6
+pressure = 0.584
 
 [[point]]
-sweep = 10
+sweep = 14
 block = "A"
 role = "fit"
 rate = 750
@@ -261,19 +260,19 @@ ingestion_workers = 2
 detector_workers = 1
 busy_loops = 0
 sensors = 64
-outside_extra = 0.014
+outside_extra = 0.013
 passed = true
-p95_ms = 164.4
-mean_ms = 46.5
-connections = 104.9
-lag_growth = -3.26
-cores = { "ingestion-service" = 0.886, "ingestion-edge" = 0.291, "kafka" = 0.102, "stream-engines" = 1.003, "timescaledb" = 0.167, "alert-service-detector" = 0.703, "rest-of-platform" = 0.375 }
-waiting = { "ingestion-service" = 0.299, "ingestion-edge" = 0.258, "kafka" = 0.057, "stream-engines" = 0.688, "timescaledb" = 0.043, "alert-service-detector" = 0.142, "rest-of-platform" = 0.281 }
-host_busy = 3.895
-pressure = 0.705
+p95_ms = 104.6
+mean_ms = 36.7
+connections = 85.0
+lag_growth = 0.31
+cores = { "ingestion-service" = 0.898, "ingestion-edge" = 0.26, "kafka" = 0.183, "stream-engines" = 0.977, "timescaledb" = 0.171, "alert-service-detector" = 0.511, "rest-of-platform" = 0.298 }
+waiting = { "ingestion-service" = 0.216, "ingestion-edge" = 0.195, "kafka" = 0.087, "stream-engines" = 0.482, "timescaledb" = 0.029, "alert-service-detector" = 0.121, "rest-of-platform" = 0.228 }
+host_busy = 3.652
+pressure = 0.601
 
 [[point]]
-sweep = 10
+sweep = 14
 block = "A"
 role = "fit"
 rate = 800
@@ -284,17 +283,17 @@ busy_loops = 0
 sensors = 64
 outside_extra = 0.013
 passed = true
-p95_ms = 225.0
-mean_ms = 61.0
-connections = 143.8
-lag_growth = -0.67
-cores = { "ingestion-service" = 0.91, "ingestion-edge" = 0.326, "kafka" = 0.079, "stream-engines" = 0.979, "timescaledb" = 0.169, "alert-service-detector" = 0.724, "rest-of-platform" = 0.376 }
-waiting = { "ingestion-service" = 0.317, "ingestion-edge" = 0.273, "kafka" = 0.046, "stream-engines" = 0.763, "timescaledb" = 0.047, "alert-service-detector" = 0.153, "rest-of-platform" = 0.29 }
-host_busy = 3.93
-pressure = 0.718
+p95_ms = 157.4
+mean_ms = 48.8
+connections = 103.3
+lag_growth = -0.1
+cores = { "ingestion-service" = 0.945, "ingestion-edge" = 0.29, "kafka" = 0.182, "stream-engines" = 1.009, "timescaledb" = 0.179, "alert-service-detector" = 0.526, "rest-of-platform" = 0.311 }
+waiting = { "ingestion-service" = 0.232, "ingestion-edge" = 0.235, "kafka" = 0.09, "stream-engines" = 0.558, "timescaledb" = 0.037, "alert-service-detector" = 0.125, "rest-of-platform" = 0.239 }
+host_busy = 3.795
+pressure = 0.658
 
 [[point]]
-sweep = 10
+sweep = 14
 block = "A"
 role = "fit"
 rate = 900
@@ -304,19 +303,18 @@ detector_workers = 1
 busy_loops = 0
 sensors = 64
 outside_extra = 0.013
-passed = false
-bistable = true
-p95_ms = 371.5
-mean_ms = 106.4
-connections = 234.5
-lag_growth = 151.31
-cores = { "ingestion-service" = 0.972, "ingestion-edge" = 0.398, "kafka" = 0.067, "stream-engines" = 0.901, "timescaledb" = 0.166, "alert-service-detector" = 0.716, "rest-of-platform" = 0.379 }
-waiting = { "ingestion-service" = 0.369, "ingestion-edge" = 0.363, "kafka" = 0.043, "stream-engines" = 0.851, "timescaledb" = 0.06, "alert-service-detector" = 0.152, "rest-of-platform" = 0.322 }
-host_busy = 3.963
-pressure = 0.761
+passed = true
+p95_ms = 225.6
+mean_ms = 69.6
+connections = 161.9
+lag_growth = -0.7
+cores = { "ingestion-service" = 1.009, "ingestion-edge" = 0.344, "kafka" = 0.148, "stream-engines" = 1.022, "timescaledb" = 0.187, "alert-service-detector" = 0.522, "rest-of-platform" = 0.317 }
+waiting = { "ingestion-service" = 0.277, "ingestion-edge" = 0.271, "kafka" = 0.076, "stream-engines" = 0.664, "timescaledb" = 0.041, "alert-service-detector" = 0.155, "rest-of-platform" = 0.26 }
+host_busy = 3.901
+pressure = 0.716
 
 [[point]]
-sweep = 10
+sweep = 14
 block = "G"
 role = "check"
 rate = 100
@@ -325,19 +323,19 @@ ingestion_workers = 2
 detector_workers = 1
 busy_loops = 0
 sensors = 64
-outside_extra = 0.02
+outside_extra = 0.019
 passed = true
-p95_ms = 25.5
-mean_ms = 20.1
-connections = 4.0
+p95_ms = 32.8
+mean_ms = 21.0
+connections = 5.9
 lag_growth = 0.0
-cores = { "ingestion-service" = 0.265, "ingestion-edge" = 0.051, "kafka" = 0.131, "stream-engines" = 0.708, "timescaledb" = 0.092, "alert-service-detector" = 0.288, "rest-of-platform" = 0.292 }
-waiting = { "ingestion-service" = 0.019, "ingestion-edge" = 0.01, "kafka" = 0.028, "stream-engines" = 0.093, "timescaledb" = 0.006, "alert-service-detector" = 0.015, "rest-of-platform" = 0.084 }
-host_busy = 2.2
-pressure = 0.19
+cores = { "ingestion-service" = 0.272, "ingestion-edge" = 0.054, "kafka" = 0.137, "stream-engines" = 0.732, "timescaledb" = 0.099, "alert-service-detector" = 0.229, "rest-of-platform" = 0.276 }
+waiting = { "ingestion-service" = 0.018, "ingestion-edge" = 0.01, "kafka" = 0.027, "stream-engines" = 0.089, "timescaledb" = 0.007, "alert-service-detector" = 0.013, "rest-of-platform" = 0.082 }
+host_busy = 2.172
+pressure = 0.184
 
 [[point]]
-sweep = 10
+sweep = 14
 block = "G"
 role = "check"
 rate = 300
@@ -346,19 +344,19 @@ ingestion_workers = 2
 detector_workers = 1
 busy_loops = 0
 sensors = 64
-outside_extra = 0.016
+outside_extra = 0.017
 passed = true
-p95_ms = 31.0
-mean_ms = 21.2
-connections = 13.6
-lag_growth = 0.1
-cores = { "ingestion-service" = 0.542, "ingestion-edge" = 0.126, "kafka" = 0.197, "stream-engines" = 0.8, "timescaledb" = 0.115, "alert-service-detector" = 0.534, "rest-of-platform" = 0.322 }
-waiting = { "ingestion-service" = 0.079, "ingestion-edge" = 0.053, "kafka" = 0.068, "stream-engines" = 0.226, "timescaledb" = 0.011, "alert-service-detector" = 0.057, "rest-of-platform" = 0.158 }
-host_busy = 3.012
-pressure = 0.362
+p95_ms = 42.7
+mean_ms = 22.8
+connections = 19.7
+lag_growth = 0.0
+cores = { "ingestion-service" = 0.537, "ingestion-edge" = 0.124, "kafka" = 0.203, "stream-engines" = 0.791, "timescaledb" = 0.124, "alert-service-detector" = 0.378, "rest-of-platform" = 0.29 }
+waiting = { "ingestion-service" = 0.068, "ingestion-edge" = 0.05, "kafka" = 0.062, "stream-engines" = 0.194, "timescaledb" = 0.018, "alert-service-detector" = 0.047, "rest-of-platform" = 0.146 }
+host_busy = 2.805
+pressure = 0.319
 
 [[point]]
-sweep = 10
+sweep = 14
 block = "G"
 role = "check"
 rate = 500
@@ -367,19 +365,19 @@ ingestion_workers = 2
 detector_workers = 1
 busy_loops = 0
 sensors = 64
-outside_extra = 0.014
+outside_extra = 0.015
 passed = true
-p95_ms = 36.8
-mean_ms = 23.0
-connections = 26.9
-lag_growth = 0.04
-cores = { "ingestion-service" = 0.682, "ingestion-edge" = 0.168, "kafka" = 0.168, "stream-engines" = 0.87, "timescaledb" = 0.142, "alert-service-detector" = 0.619, "rest-of-platform" = 0.334 }
-waiting = { "ingestion-service" = 0.129, "ingestion-edge" = 0.108, "kafka" = 0.068, "stream-engines" = 0.334, "timescaledb" = 0.02, "alert-service-detector" = 0.079, "rest-of-platform" = 0.191 }
-host_busy = 3.333
-pressure = 0.472
+p95_ms = 48.0
+mean_ms = 24.8
+connections = 34.6
+lag_growth = 0.06
+cores = { "ingestion-service" = 0.739, "ingestion-edge" = 0.185, "kafka" = 0.218, "stream-engines" = 0.86, "timescaledb" = 0.139, "alert-service-detector" = 0.49, "rest-of-platform" = 0.278 }
+waiting = { "ingestion-service" = 0.131, "ingestion-edge" = 0.103, "kafka" = 0.09, "stream-engines" = 0.309, "timescaledb" = 0.02, "alert-service-detector" = 0.068, "rest-of-platform" = 0.183 }
+host_busy = 3.265
+pressure = 0.45
 
 [[point]]
-sweep = 10
+sweep = 14
 block = "G"
 role = "check"
 rate = 650
@@ -388,19 +386,19 @@ ingestion_workers = 2
 detector_workers = 1
 busy_loops = 0
 sensors = 64
-outside_extra = 0.013
+outside_extra = 0.014
 passed = true
-p95_ms = 51.2
-mean_ms = 25.4
-connections = 46.6
-lag_growth = -0.4
-cores = { "ingestion-service" = 0.809, "ingestion-edge" = 0.219, "kafka" = 0.148, "stream-engines" = 0.941, "timescaledb" = 0.16, "alert-service-detector" = 0.67, "rest-of-platform" = 0.35 }
-waiting = { "ingestion-service" = 0.188, "ingestion-edge" = 0.182, "kafka" = 0.066, "stream-engines" = 0.47, "timescaledb" = 0.025, "alert-service-detector" = 0.105, "rest-of-platform" = 0.228 }
-host_busy = 3.651
-pressure = 0.577
+p95_ms = 70.3
+mean_ms = 29.2
+connections = 57.9
+lag_growth = -0.11
+cores = { "ingestion-service" = 0.828, "ingestion-edge" = 0.231, "kafka" = 0.2, "stream-engines" = 0.918, "timescaledb" = 0.155, "alert-service-detector" = 0.498, "rest-of-platform" = 0.279 }
+waiting = { "ingestion-service" = 0.167, "ingestion-edge" = 0.154, "kafka" = 0.088, "stream-engines" = 0.387, "timescaledb" = 0.026, "alert-service-detector" = 0.083, "rest-of-platform" = 0.204 }
+host_busy = 3.448
+pressure = 0.519
 
 [[point]]
-sweep = 10
+sweep = 14
 block = "G"
 role = "check"
 rate = 750
@@ -411,17 +409,17 @@ busy_loops = 0
 sensors = 64
 outside_extra = 0.013
 passed = true
-p95_ms = 115.5
-mean_ms = 37.6
-connections = 89.2
-lag_growth = 2.33
-cores = { "ingestion-service" = 0.889, "ingestion-edge" = 0.266, "kafka" = 0.109, "stream-engines" = 0.975, "timescaledb" = 0.171, "alert-service-detector" = 0.703, "rest-of-platform" = 0.372 }
-waiting = { "ingestion-service" = 0.28, "ingestion-edge" = 0.224, "kafka" = 0.057, "stream-engines" = 0.611, "timescaledb" = 0.036, "alert-service-detector" = 0.137, "rest-of-platform" = 0.269 }
-host_busy = 3.848
-pressure = 0.657
+p95_ms = 123.4
+mean_ms = 38.9
+connections = 87.2
+lag_growth = 0.13
+cores = { "ingestion-service" = 0.904, "ingestion-edge" = 0.271, "kafka" = 0.19, "stream-engines" = 0.975, "timescaledb" = 0.17, "alert-service-detector" = 0.517, "rest-of-platform" = 0.302 }
+waiting = { "ingestion-service" = 0.211, "ingestion-edge" = 0.21, "kafka" = 0.092, "stream-engines" = 0.491, "timescaledb" = 0.03, "alert-service-detector" = 0.103, "rest-of-platform" = 0.233 }
+host_busy = 3.688
+pressure = 0.612
 
 [[point]]
-sweep = 10
+sweep = 14
 block = "B"
 role = "fit"
 rate = 300
@@ -431,948 +429,455 @@ detector_workers = 2
 busy_loops = 0
 sensors = 64
 member_share = 1.125
-outside_extra = 0.016
-passed = true
-p95_ms = 28.3
-mean_ms = 20.3
-connections = 12.5
-lag_growth = -0.09
-cores = { "ingestion-service" = 0.504, "ingestion-edge" = 0.125, "kafka" = 0.161, "stream-engines" = 0.839, "timescaledb" = 0.112, "alert-service-detector" = 0.532, "rest-of-platform" = 0.332 }
-waiting = { "ingestion-service" = 0.069, "ingestion-edge" = 0.053, "kafka" = 0.057, "stream-engines" = 0.222, "timescaledb" = 0.012, "alert-service-detector" = 0.082, "rest-of-platform" = 0.155 }
-host_busy = 2.966
-pressure = 0.362
-
-[[point]]
-sweep = 10
-block = "B"
-role = "fit"
-rate = 500
-processors = 4
-ingestion_workers = 2
-detector_workers = 2
-busy_loops = 0
-sensors = 64
-member_share = 1.125
-outside_extra = 0.014
-passed = true
-p95_ms = 42.4
-mean_ms = 24.4
-connections = 31.9
-lag_growth = 0.0
-cores = { "ingestion-service" = 0.693, "ingestion-edge" = 0.18, "kafka" = 0.207, "stream-engines" = 0.89, "timescaledb" = 0.138, "alert-service-detector" = 0.707, "rest-of-platform" = 0.328 }
-waiting = { "ingestion-service" = 0.163, "ingestion-edge" = 0.139, "kafka" = 0.092, "stream-engines" = 0.403, "timescaledb" = 0.018, "alert-service-detector" = 0.174, "rest-of-platform" = 0.207 }
-host_busy = 3.501
-pressure = 0.556
-
-[[point]]
-sweep = 10
-block = "B"
-role = "fit"
-rate = 600
-processors = 4
-ingestion_workers = 2
-detector_workers = 2
-busy_loops = 0
-sensors = 64
-member_share = 1.125
-outside_extra = 0.014
-passed = true
-p95_ms = 57.9
-mean_ms = 28.0
-connections = 46.6
-lag_growth = -1.74
-cores = { "ingestion-service" = 0.768, "ingestion-edge" = 0.213, "kafka" = 0.188, "stream-engines" = 0.922, "timescaledb" = 0.153, "alert-service-detector" = 0.758, "rest-of-platform" = 0.353 }
-waiting = { "ingestion-service" = 0.198, "ingestion-edge" = 0.177, "kafka" = 0.09, "stream-engines" = 0.475, "timescaledb" = 0.028, "alert-service-detector" = 0.239, "rest-of-platform" = 0.237 }
-host_busy = 3.711
-pressure = 0.637
-
-[[point]]
-sweep = 10
-block = "B"
-role = "fit"
-rate = 700
-processors = 4
-ingestion_workers = 2
-detector_workers = 2
-busy_loops = 0
-sensors = 64
-member_share = 1.125
-outside_extra = 0.013
-passed = true
-p95_ms = 102.5
-mean_ms = 36.8
-connections = 75.2
-lag_growth = -3.6
-cores = { "ingestion-service" = 0.84, "ingestion-edge" = 0.252, "kafka" = 0.148, "stream-engines" = 0.955, "timescaledb" = 0.157, "alert-service-detector" = 0.786, "rest-of-platform" = 0.379 }
-waiting = { "ingestion-service" = 0.269, "ingestion-edge" = 0.238, "kafka" = 0.074, "stream-engines" = 0.613, "timescaledb" = 0.037, "alert-service-detector" = 0.303, "rest-of-platform" = 0.269 }
-host_busy = 3.886
-pressure = 0.731
-
-[[point]]
-sweep = 10
-block = "B"
-role = "fit"
-rate = 800
-processors = 4
-ingestion_workers = 2
-detector_workers = 2
-busy_loops = 0
-sensors = 64
-member_share = 1.125
-outside_extra = 0.014
-passed = false
-p95_ms = 317.7
-mean_ms = 90.5
-connections = 190.4
-lag_growth = 29.37
-cores = { "ingestion-service" = 0.907, "ingestion-edge" = 0.343, "kafka" = 0.113, "stream-engines" = 0.851, "timescaledb" = 0.159, "alert-service-detector" = 0.768, "rest-of-platform" = 0.459 }
-waiting = { "ingestion-service" = 0.358, "ingestion-edge" = 0.327, "kafka" = 0.066, "stream-engines" = 0.835, "timescaledb" = 0.062, "alert-service-detector" = 0.436, "rest-of-platform" = 0.373 }
-host_busy = 3.961
-pressure = 0.835
-
-[[point]]
-sweep = 10
-block = "B"
-role = "fit"
-rate = 300
-processors = 4
-ingestion_workers = 2
-detector_workers = 3
-busy_loops = 0
-sensors = 64
-member_share = 1.266
-outside_extra = 0.016
-passed = true
-p95_ms = 31.3
-mean_ms = 21.0
-connections = 14.5
-lag_growth = -0.03
-cores = { "ingestion-service" = 0.538, "ingestion-edge" = 0.127, "kafka" = 0.21, "stream-engines" = 0.811, "timescaledb" = 0.109, "alert-service-detector" = 0.604, "rest-of-platform" = 0.322 }
-waiting = { "ingestion-service" = 0.097, "ingestion-edge" = 0.066, "kafka" = 0.078, "stream-engines" = 0.255, "timescaledb" = 0.011, "alert-service-detector" = 0.115, "rest-of-platform" = 0.167 }
-host_busy = 3.097
-pressure = 0.412
-
-[[point]]
-sweep = 10
-block = "B"
-role = "fit"
-rate = 500
-processors = 4
-ingestion_workers = 2
-detector_workers = 3
-busy_loops = 0
-sensors = 64
-member_share = 1.266
-outside_extra = 0.013
-passed = true
-p95_ms = 47.1
-mean_ms = 26.3
-connections = 29.8
-lag_growth = -0.14
-cores = { "ingestion-service" = 0.677, "ingestion-edge" = 0.171, "kafka" = 0.213, "stream-engines" = 0.888, "timescaledb" = 0.14, "alert-service-detector" = 0.756, "rest-of-platform" = 0.341 }
-waiting = { "ingestion-service" = 0.173, "ingestion-edge" = 0.142, "kafka" = 0.103, "stream-engines" = 0.412, "timescaledb" = 0.02, "alert-service-detector" = 0.253, "rest-of-platform" = 0.224 }
-host_busy = 3.545
-pressure = 0.597
-
-[[point]]
-sweep = 10
-block = "B"
-role = "fit"
-rate = 600
-processors = 4
-ingestion_workers = 2
-detector_workers = 3
-busy_loops = 0
-sensors = 64
-member_share = 1.266
-outside_extra = 0.014
-passed = true
-p95_ms = 92.0
-mean_ms = 32.8
-connections = 61.0
-lag_growth = -0.46
-cores = { "ingestion-service" = 0.763, "ingestion-edge" = 0.224, "kafka" = 0.192, "stream-engines" = 0.982, "timescaledb" = 0.154, "alert-service-detector" = 0.822, "rest-of-platform" = 0.351 }
-waiting = { "ingestion-service" = 0.256, "ingestion-edge" = 0.207, "kafka" = 0.102, "stream-engines" = 0.607, "timescaledb" = 0.035, "alert-service-detector" = 0.364, "rest-of-platform" = 0.256 }
-host_busy = 3.849
-pressure = 0.738
-
-[[point]]
-sweep = 10
-block = "B"
-role = "fit"
-rate = 700
-processors = 4
-ingestion_workers = 2
-detector_workers = 3
-busy_loops = 0
-sensors = 64
-member_share = 1.266
-outside_extra = 0.014
-passed = true
-p95_ms = 194.5
-mean_ms = 54.4
-connections = 113.6
-lag_growth = 2.77
-cores = { "ingestion-service" = 0.831, "ingestion-edge" = 0.279, "kafka" = 0.151, "stream-engines" = 0.946, "timescaledb" = 0.149, "alert-service-detector" = 0.864, "rest-of-platform" = 0.352 }
-waiting = { "ingestion-service" = 0.316, "ingestion-edge" = 0.268, "kafka" = 0.082, "stream-engines" = 0.755, "timescaledb" = 0.046, "alert-service-detector" = 0.476, "rest-of-platform" = 0.278 }
-host_busy = 3.94
-pressure = 0.821
-
-[[point]]
-sweep = 10
-block = "B"
-role = "fit"
-rate = 800
-processors = 4
-ingestion_workers = 2
-detector_workers = 3
-busy_loops = 0
-sensors = 64
-member_share = 1.266
-outside_extra = 0.013
-passed = false
-p95_ms = 293.6
-mean_ms = 81.2
-connections = 173.0
-lag_growth = 24.46
-cores = { "ingestion-service" = 0.904, "ingestion-edge" = 0.339, "kafka" = 0.114, "stream-engines" = 0.868, "timescaledb" = 0.161, "alert-service-detector" = 0.88, "rest-of-platform" = 0.356 }
-waiting = { "ingestion-service" = 0.36, "ingestion-edge" = 0.331, "kafka" = 0.065, "stream-engines" = 0.838, "timescaledb" = 0.063, "alert-service-detector" = 0.531, "rest-of-platform" = 0.309 }
-host_busy = 3.984
-pressure = 0.861
-
-[[point]]
-sweep = 10
-block = "C"
-role = "fit"
-rate = 300
-processors = 4
-ingestion_workers = 2
-detector_workers = 1
-busy_loops = 1
-sensors = 64
-outside_extra = 0.013
-passed = true
-p95_ms = 31.0
-mean_ms = 21.3
-connections = 14.7
-lag_growth = 0.0
-cores = { "ingestion-service" = 0.434, "ingestion-edge" = 0.103, "kafka" = 0.166, "stream-engines" = 0.758, "timescaledb" = 0.112, "alert-service-detector" = 0.441, "rest-of-platform" = 0.282 }
-waiting = { "ingestion-service" = 0.146, "ingestion-edge" = 0.085, "kafka" = 0.099, "stream-engines" = 0.389, "timescaledb" = 0.021, "alert-service-detector" = 0.125, "rest-of-platform" = 0.22 }
-host_busy = 3.528
-pressure = 0.471
-
-[[point]]
-sweep = 10
-block = "C"
-role = "fit"
-rate = 500
-processors = 4
-ingestion_workers = 2
-detector_workers = 1
-busy_loops = 1
-sensors = 64
-outside_extra = 0.013
-passed = true
-p95_ms = 73.6
-mean_ms = 30.5
-connections = 42.3
-lag_growth = -0.19
-cores = { "ingestion-service" = 0.602, "ingestion-edge" = 0.162, "kafka" = 0.14, "stream-engines" = 0.851, "timescaledb" = 0.134, "alert-service-detector" = 0.542, "rest-of-platform" = 0.321 }
-waiting = { "ingestion-service" = 0.272, "ingestion-edge" = 0.183, "kafka" = 0.096, "stream-engines" = 0.67, "timescaledb" = 0.039, "alert-service-detector" = 0.187, "rest-of-platform" = 0.29 }
-host_busy = 3.923
-pressure = 0.678
-
-[[point]]
-sweep = 10
-block = "C"
-role = "fit"
-rate = 650
-processors = 4
-ingestion_workers = 2
-detector_workers = 1
-busy_loops = 1
-sensors = 64
-outside_extra = 0.013
-passed = true
-p95_ms = 214.9
-mean_ms = 57.4
-connections = 106.4
-lag_growth = -0.36
-cores = { "ingestion-service" = 0.714, "ingestion-edge" = 0.243, "kafka" = 0.093, "stream-engines" = 0.733, "timescaledb" = 0.136, "alert-service-detector" = 0.592, "rest-of-platform" = 0.33 }
-waiting = { "ingestion-service" = 0.412, "ingestion-edge" = 0.274, "kafka" = 0.066, "stream-engines" = 0.851, "timescaledb" = 0.06, "alert-service-detector" = 0.204, "rest-of-platform" = 0.316 }
-host_busy = 3.979
-pressure = 0.765
-
-[[point]]
-sweep = 10
-block = "C"
-role = "fit"
-rate = 300
-processors = 4
-ingestion_workers = 2
-detector_workers = 1
-busy_loops = 2
-sensors = 64
-outside_extra = 0.013
-passed = true
-p95_ms = 43.5
-mean_ms = 25.8
-connections = 20.3
-lag_growth = 0.09
-cores = { "ingestion-service" = 0.375, "ingestion-edge" = 0.095, "kafka" = 0.121, "stream-engines" = 0.7, "timescaledb" = 0.102, "alert-service-detector" = 0.372, "rest-of-platform" = 0.278 }
-waiting = { "ingestion-service" = 0.266, "ingestion-edge" = 0.115, "kafka" = 0.109, "stream-engines" = 0.747, "timescaledb" = 0.047, "alert-service-detector" = 0.219, "rest-of-platform" = 0.288 }
-host_busy = 3.963
-pressure = 0.683
-
-[[point]]
-sweep = 10
-block = "C"
-role = "fit"
-rate = 500
-processors = 4
-ingestion_workers = 2
-detector_workers = 1
-busy_loops = 2
-sensors = 64
-outside_extra = 0.013
-passed = true
-p95_ms = 140.6
-mean_ms = 43.4
-connections = 58.7
-lag_growth = 0.06
-cores = { "ingestion-service" = 0.55, "ingestion-edge" = 0.167, "kafka" = 0.099, "stream-engines" = 0.579, "timescaledb" = 0.104, "alert-service-detector" = 0.482, "rest-of-platform" = 0.284 }
-waiting = { "ingestion-service" = 0.467, "ingestion-edge" = 0.229, "kafka" = 0.086, "stream-engines" = 0.974, "timescaledb" = 0.082, "alert-service-detector" = 0.32, "rest-of-platform" = 0.341 }
-host_busy = 3.993
-pressure = 0.83
-
-[[point]]
-sweep = 10
-block = "C"
-role = "fit"
-rate = 650
-processors = 4
-ingestion_workers = 2
-detector_workers = 1
-busy_loops = 2
-sensors = 64
-outside_extra = 0.013
-passed = false
-p95_ms = 555.9
-mean_ms = 174.2
-connections = 220.9
-lag_growth = -0.39
-cores = { "ingestion-service" = 0.63, "ingestion-edge" = 0.289, "kafka" = 0.052, "stream-engines" = 0.486, "timescaledb" = 0.12, "alert-service-detector" = 0.539, "rest-of-platform" = 0.261 }
-waiting = { "ingestion-service" = 0.603, "ingestion-edge" = 0.385, "kafka" = 0.046, "stream-engines" = 1.065, "timescaledb" = 0.101, "alert-service-detector" = 0.334, "rest-of-platform" = 0.332 }
-host_busy = 3.995
-pressure = 0.878
-
-[[point]]
-sweep = 10
-block = "D"
-role = "fit"
-rate = 500
-processors = 4
-ingestion_workers = 2
-detector_workers = 1
-busy_loops = 0
-sensors = 64
-outside_extra = 0.014
-passed = true
-p95_ms = 58.6
-mean_ms = 27.3
-connections = 36.8
-lag_growth = 0.06
-cores = { "ingestion-service" = 0.681, "ingestion-edge" = 0.172, "kafka" = 0.168, "stream-engines" = 0.891, "timescaledb" = 0.137, "alert-service-detector" = 0.612, "rest-of-platform" = 0.339 }
-waiting = { "ingestion-service" = 0.134, "ingestion-edge" = 0.115, "kafka" = 0.067, "stream-engines" = 0.344, "timescaledb" = 0.019, "alert-service-detector" = 0.082, "rest-of-platform" = 0.197 }
-host_busy = 3.35
-pressure = 0.474
-
-[[point]]
-sweep = 10
-block = "D"
-role = "fit"
-rate = 500
-processors = 4
-ingestion_workers = 2
-detector_workers = 1
-busy_loops = 0
-sensors = 11
-outside_extra = 0.015
-passed = true
-p95_ms = 34.8
-mean_ms = 21.5
-connections = 27.5
-lag_growth = -0.27
-cores = { "ingestion-service" = 0.681, "ingestion-edge" = 0.177, "kafka" = 0.167, "stream-engines" = 0.892, "timescaledb" = 0.138, "alert-service-detector" = 0.618, "rest-of-platform" = 0.336 }
-waiting = { "ingestion-service" = 0.132, "ingestion-edge" = 0.104, "kafka" = 0.065, "stream-engines" = 0.333, "timescaledb" = 0.017, "alert-service-detector" = 0.077, "rest-of-platform" = 0.187 }
-host_busy = 3.373
-pressure = 0.468
-
-[[point]]
-sweep = 10
-block = "D"
-role = "fit"
-rate = 650
-processors = 4
-ingestion_workers = 2
-detector_workers = 1
-busy_loops = 0
-sensors = 64
-outside_extra = 0.014
-passed = true
-p95_ms = 67.1
-mean_ms = 29.0
-connections = 54.0
-lag_growth = 0.06
-cores = { "ingestion-service" = 0.8, "ingestion-edge" = 0.224, "kafka" = 0.142, "stream-engines" = 0.982, "timescaledb" = 0.164, "alert-service-detector" = 0.675, "rest-of-platform" = 0.354 }
-waiting = { "ingestion-service" = 0.194, "ingestion-edge" = 0.179, "kafka" = 0.065, "stream-engines" = 0.489, "timescaledb" = 0.03, "alert-service-detector" = 0.115, "rest-of-platform" = 0.238 }
-host_busy = 3.702
-pressure = 0.593
-
-[[point]]
-sweep = 10
-block = "D"
-role = "fit"
-rate = 650
-processors = 4
-ingestion_workers = 2
-detector_workers = 1
-busy_loops = 0
-sensors = 11
-outside_extra = 0.013
-passed = true
-p95_ms = 76.5
-mean_ms = 32.3
-connections = 64.3
-lag_growth = 0.97
-cores = { "ingestion-service" = 0.794, "ingestion-edge" = 0.237, "kafka" = 0.134, "stream-engines" = 0.966, "timescaledb" = 0.152, "alert-service-detector" = 0.673, "rest-of-platform" = 0.362 }
-waiting = { "ingestion-service" = 0.213, "ingestion-edge" = 0.187, "kafka" = 0.064, "stream-engines" = 0.492, "timescaledb" = 0.031, "alert-service-detector" = 0.111, "rest-of-platform" = 0.243 }
-host_busy = 3.674
-pressure = 0.596
-
-[[point]]
-sweep = 10
-block = "E"
-role = "fit"
-rate = 300
-processors = 4
-ingestion_workers = 1
-detector_workers = 1
-busy_loops = 0
-sensors = 64
-outside_extra = 0.014
-passed = true
-p95_ms = 28.2
-mean_ms = 18.7
-connections = 12.2
-lag_growth = -0.04
-cores = { "ingestion-service" = 0.441, "ingestion-edge" = 0.113, "kafka" = 0.149, "stream-engines" = 0.78, "timescaledb" = 0.112, "alert-service-detector" = 0.471, "rest-of-platform" = 0.308 }
-waiting = { "ingestion-service" = 0.038, "ingestion-edge" = 0.042, "kafka" = 0.045, "stream-engines" = 0.191, "timescaledb" = 0.01, "alert-service-detector" = 0.043, "rest-of-platform" = 0.133 }
-host_busy = 2.718
-pressure = 0.294
-
-[[point]]
-sweep = 10
-block = "E"
-role = "fit"
-rate = 500
-processors = 4
-ingestion_workers = 1
-detector_workers = 1
-busy_loops = 0
-sensors = 64
-outside_extra = 0.014
-passed = true
-p95_ms = 36.6
-mean_ms = 21.7
-connections = 30.4
-lag_growth = 0.03
-cores = { "ingestion-service" = 0.564, "ingestion-edge" = 0.172, "kafka" = 0.125, "stream-engines" = 0.852, "timescaledb" = 0.134, "alert-service-detector" = 0.569, "rest-of-platform" = 0.327 }
-waiting = { "ingestion-service" = 0.057, "ingestion-edge" = 0.096, "kafka" = 0.048, "stream-engines" = 0.301, "timescaledb" = 0.017, "alert-service-detector" = 0.073, "rest-of-platform" = 0.181 }
-host_busy = 3.109
-pressure = 0.394
-
-[[point]]
-sweep = 10
-block = "E"
-role = "fit"
-rate = 700
-processors = 4
-ingestion_workers = 1
-detector_workers = 1
-busy_loops = 0
-sensors = 64
-outside_extra = 0.013
-passed = true
-p95_ms = 154.4
-mean_ms = 46.8
-connections = 99.1
-lag_growth = -0.29
-cores = { "ingestion-service" = 0.736, "ingestion-edge" = 0.266, "kafka" = 0.102, "stream-engines" = 0.96, "timescaledb" = 0.161, "alert-service-detector" = 0.684, "rest-of-platform" = 0.357 }
-waiting = { "ingestion-service" = 0.099, "ingestion-edge" = 0.18, "kafka" = 0.046, "stream-engines" = 0.46, "timescaledb" = 0.024, "alert-service-detector" = 0.104, "rest-of-platform" = 0.237 }
-host_busy = 3.619
-pressure = 0.513
-
-[[point]]
-sweep = 10
-block = "E"
-role = "fit"
-rate = 300
-processors = 4
-ingestion_workers = 3
-detector_workers = 1
-busy_loops = 0
-sensors = 64
 outside_extra = 0.018
 passed = true
-p95_ms = 30.9
-mean_ms = 23.2
-connections = 15.4
-lag_growth = 0.0
-cores = { "ingestion-service" = 0.519, "ingestion-edge" = 0.119, "kafka" = 0.149, "stream-engines" = 0.797, "timescaledb" = 0.111, "alert-service-detector" = 0.451, "rest-of-platform" = 0.309 }
-waiting = { "ingestion-service" = 0.077, "ingestion-edge" = 0.048, "kafka" = 0.051, "stream-engines" = 0.194, "timescaledb" = 0.01, "alert-service-detector" = 0.043, "rest-of-platform" = 0.14 }
-host_busy = 2.813
-pressure = 0.33
+lag_growth = 0.03
+cores = { "ingestion-service" = 0.563, "ingestion-edge" = 0.143, "kafka" = 0.203, "stream-engines" = 0.79, "timescaledb" = 0.114, "alert-service-detector" = 0.436, "rest-of-platform" = 0.276 }
+waiting = { "ingestion-service" = 0.068, "ingestion-edge" = 0.052, "kafka" = 0.069, "stream-engines" = 0.204, "timescaledb" = 0.015, "alert-service-detector" = 0.066, "rest-of-platform" = 0.143 }
+host_busy = 2.891
+pressure = 0.34
 
 [[point]]
-sweep = 10
-block = "E"
+sweep = 14
+block = "B"
 role = "fit"
 rate = 500
 processors = 4
-ingestion_workers = 3
-detector_workers = 1
+ingestion_workers = 2
+detector_workers = 2
 busy_loops = 0
 sensors = 64
-outside_extra = 0.013
+member_share = 1.125
+outside_extra = 0.015
 passed = true
-p95_ms = 40.1
+p95_ms = 46.0
 mean_ms = 24.6
-connections = 28.4
-lag_growth = -0.03
-cores = { "ingestion-service" = 0.743, "ingestion-edge" = 0.176, "kafka" = 0.191, "stream-engines" = 0.901, "timescaledb" = 0.14, "alert-service-detector" = 0.621, "rest-of-platform" = 0.329 }
-waiting = { "ingestion-service" = 0.199, "ingestion-edge" = 0.119, "kafka" = 0.082, "stream-engines" = 0.394, "timescaledb" = 0.019, "alert-service-detector" = 0.088, "rest-of-platform" = 0.203 }
-host_busy = 3.463
-pressure = 0.531
+connections = 35.0
+lag_growth = -0.01
+cores = { "ingestion-service" = 0.725, "ingestion-edge" = 0.182, "kafka" = 0.228, "stream-engines" = 0.879, "timescaledb" = 0.136, "alert-service-detector" = 0.524, "rest-of-platform" = 0.289 }
+waiting = { "ingestion-service" = 0.138, "ingestion-edge" = 0.109, "kafka" = 0.1, "stream-engines" = 0.335, "timescaledb" = 0.015, "alert-service-detector" = 0.119, "rest-of-platform" = 0.187 }
+host_busy = 3.328
+pressure = 0.484
 
 [[point]]
-sweep = 10
-block = "E"
-role = "fit"
-rate = 700
-processors = 4
-ingestion_workers = 3
-detector_workers = 1
-busy_loops = 0
-sensors = 64
-outside_extra = 0.014
-passed = true
-p95_ms = 145.6
-mean_ms = 41.5
-connections = 90.8
-lag_growth = -3.29
-cores = { "ingestion-service" = 0.895, "ingestion-edge" = 0.271, "kafka" = 0.128, "stream-engines" = 0.969, "timescaledb" = 0.161, "alert-service-detector" = 0.686, "rest-of-platform" = 0.375 }
-waiting = { "ingestion-service" = 0.339, "ingestion-edge" = 0.209, "kafka" = 0.065, "stream-engines" = 0.639, "timescaledb" = 0.038, "alert-service-detector" = 0.128, "rest-of-platform" = 0.27 }
-host_busy = 3.853
-pressure = 0.695
-
-[[point]]
-sweep = 10
-block = "F"
+sweep = 14
+block = "B"
 role = "fit"
 rate = 600
 processors = 4
 ingestion_workers = 2
-detector_workers = 1
+detector_workers = 2
 busy_loops = 0
 sensors = 64
+member_share = 1.125
+outside_extra = 0.013
+passed = true
+p95_ms = 56.8
+mean_ms = 27.3
+connections = 49.1
+lag_growth = -0.16
+cores = { "ingestion-service" = 0.786, "ingestion-edge" = 0.208, "kafka" = 0.222, "stream-engines" = 0.931, "timescaledb" = 0.151, "alert-service-detector" = 0.551, "rest-of-platform" = 0.3 }
+waiting = { "ingestion-service" = 0.18, "ingestion-edge" = 0.154, "kafka" = 0.105, "stream-engines" = 0.417, "timescaledb" = 0.026, "alert-service-detector" = 0.145, "rest-of-platform" = 0.211 }
+host_busy = 3.505
+pressure = 0.561
+
+[[point]]
+sweep = 14
+block = "B"
+role = "fit"
+rate = 700
+processors = 4
+ingestion_workers = 2
+detector_workers = 2
+busy_loops = 0
+sensors = 64
+member_share = 1.125
 outside_extra = 0.014
 passed = true
-p95_ms = 47.6
-mean_ms = 25.3
-connections = 38.4
-lag_growth = -0.6
-cores = { "ingestion-service" = 0.778, "ingestion-edge" = 0.202, "kafka" = 0.16, "stream-engines" = 0.932, "timescaledb" = 0.147, "alert-service-detector" = 0.658, "rest-of-platform" = 0.356 }
-waiting = { "ingestion-service" = 0.175, "ingestion-edge" = 0.148, "kafka" = 0.069, "stream-engines" = 0.424, "timescaledb" = 0.021, "alert-service-detector" = 0.096, "rest-of-platform" = 0.214 }
-host_busy = 3.582
+lag_growth = 0.03
+cores = { "ingestion-service" = 0.836, "ingestion-edge" = 0.283, "kafka" = 0.19, "stream-engines" = 0.959, "timescaledb" = 0.167, "alert-service-detector" = 0.548, "rest-of-platform" = 0.287 }
+waiting = { "ingestion-service" = 0.196, "ingestion-edge" = 0.198, "kafka" = 0.097, "stream-engines" = 0.462, "timescaledb" = 0.03, "alert-service-detector" = 0.183, "rest-of-platform" = 0.211 }
+host_busy = 3.626
+pressure = 0.606
+
+[[point]]
+sweep = 14
+block = "B"
+role = "fit"
+rate = 800
+processors = 4
+ingestion_workers = 2
+detector_workers = 2
+busy_loops = 0
+sensors = 64
+member_share = 1.125
+outside_extra = 0.013
+passed = true
+p95_ms = 180.2
+mean_ms = 51.8
+connections = 119.7
+lag_growth = 0.27
+cores = { "ingestion-service" = 0.929, "ingestion-edge" = 0.304, "kafka" = 0.19, "stream-engines" = 0.978, "timescaledb" = 0.173, "alert-service-detector" = 0.593, "rest-of-platform" = 0.319 }
+waiting = { "ingestion-service" = 0.261, "ingestion-edge" = 0.261, "kafka" = 0.101, "stream-engines" = 0.63, "timescaledb" = 0.044, "alert-service-detector" = 0.238, "rest-of-platform" = 0.253 }
+host_busy = 3.849
+pressure = 0.726
+
+[[point]]
+sweep = 14
+block = "B"
+role = "fit"
+rate = 300
+processors = 4
+ingestion_workers = 2
+detector_workers = 3
+busy_loops = 0
+sensors = 64
+member_share = 1.266
+outside_extra = 0.018
+passed = true
+p95_ms = 42.0
+mean_ms = 25.2
+connections = 22.3
+lag_growth = 0.0
+cores = { "ingestion-service" = 0.536, "ingestion-edge" = 0.127, "kafka" = 0.176, "stream-engines" = 0.784, "timescaledb" = 0.111, "alert-service-detector" = 0.426, "rest-of-platform" = 0.298 }
+waiting = { "ingestion-service" = 0.063, "ingestion-edge" = 0.051, "kafka" = 0.063, "stream-engines" = 0.186, "timescaledb" = 0.013, "alert-service-detector" = 0.069, "rest-of-platform" = 0.145 }
+host_busy = 2.831
+pressure = 0.338
+
+[[point]]
+sweep = 14
+block = "B"
+role = "fit"
+rate = 500
+processors = 4
+ingestion_workers = 2
+detector_workers = 3
+busy_loops = 0
+sensors = 64
+member_share = 1.266
+outside_extra = 0.014
+passed = true
+p95_ms = 59.7
+mean_ms = 26.6
+connections = 39.1
+lag_growth = 0.03
+cores = { "ingestion-service" = 0.709, "ingestion-edge" = 0.191, "kafka" = 0.217, "stream-engines" = 0.871, "timescaledb" = 0.137, "alert-service-detector" = 0.536, "rest-of-platform" = 0.284 }
+waiting = { "ingestion-service" = 0.139, "ingestion-edge" = 0.128, "kafka" = 0.097, "stream-engines" = 0.348, "timescaledb" = 0.019, "alert-service-detector" = 0.15, "rest-of-platform" = 0.199 }
+host_busy = 3.303
+pressure = 0.489
+
+[[point]]
+sweep = 14
+block = "B"
+role = "fit"
+rate = 600
+processors = 4
+ingestion_workers = 2
+detector_workers = 3
+busy_loops = 0
+sensors = 64
+member_share = 1.266
+outside_extra = 0.014
+passed = true
+p95_ms = 83.0
+mean_ms = 31.6
+connections = 55.9
+lag_growth = 0.0
+cores = { "ingestion-service" = 0.765, "ingestion-edge" = 0.214, "kafka" = 0.217, "stream-engines" = 0.93, "timescaledb" = 0.151, "alert-service-detector" = 0.569, "rest-of-platform" = 0.274 }
+waiting = { "ingestion-service" = 0.179, "ingestion-edge" = 0.154, "kafka" = 0.102, "stream-engines" = 0.404, "timescaledb" = 0.025, "alert-service-detector" = 0.185, "rest-of-platform" = 0.189 }
+host_busy = 3.469
 pressure = 0.553
 
 [[point]]
-sweep = 10
-block = "F"
+sweep = 14
+block = "B"
 role = "fit"
-rate = 600
+rate = 700
 processors = 4
 ingestion_workers = 2
-detector_workers = 1
+detector_workers = 3
 busy_loops = 0
 sensors = 64
-outside_extra = 0.013
+member_share = 1.266
+outside_extra = 0.014
 passed = true
-p95_ms = 48.7
-mean_ms = 24.7
-connections = 46.1
-lag_growth = -0.5
-cores = { "ingestion-service" = 0.787, "ingestion-edge" = 0.215, "kafka" = 0.157, "stream-engines" = 0.956, "timescaledb" = 0.154, "alert-service-detector" = 0.657, "rest-of-platform" = 0.369 }
-waiting = { "ingestion-service" = 0.195, "ingestion-edge" = 0.161, "kafka" = 0.072, "stream-engines" = 0.457, "timescaledb" = 0.027, "alert-service-detector" = 0.1, "rest-of-platform" = 0.234 }
-host_busy = 3.647
-pressure = 0.576
+p95_ms = 128.6
+mean_ms = 40.4
+connections = 83.0
+lag_growth = -0.2
+cores = { "ingestion-service" = 0.85, "ingestion-edge" = 0.251, "kafka" = 0.22, "stream-engines" = 0.946, "timescaledb" = 0.162, "alert-service-detector" = 0.627, "rest-of-platform" = 0.283 }
+waiting = { "ingestion-service" = 0.24, "ingestion-edge" = 0.215, "kafka" = 0.117, "stream-engines" = 0.522, "timescaledb" = 0.034, "alert-service-detector" = 0.249, "rest-of-platform" = 0.216 }
+host_busy = 3.704
+pressure = 0.664
 
 [[point]]
-sweep = 10
-block = "F"
+sweep = 14
+block = "B"
 role = "fit"
-rate = 600
+rate = 800
 processors = 4
 ingestion_workers = 2
-detector_workers = 1
+detector_workers = 3
 busy_loops = 0
 sensors = 64
+member_share = 1.266
 outside_extra = 0.013
 passed = true
-p95_ms = 70.2
-mean_ms = 29.5
-connections = 54.1
-lag_growth = -0.57
-cores = { "ingestion-service" = 0.771, "ingestion-edge" = 0.217, "kafka" = 0.146, "stream-engines" = 1.171, "timescaledb" = 0.138, "alert-service-detector" = 0.649, "rest-of-platform" = 0.362 }
-waiting = { "ingestion-service" = 0.227, "ingestion-edge" = 0.188, "kafka" = 0.077, "stream-engines" = 0.66, "timescaledb" = 0.029, "alert-service-detector" = 0.126, "rest-of-platform" = 0.251 }
-host_busy = 3.816
-pressure = 0.685
+p95_ms = 203.8
+mean_ms = 58.1
+connections = 122.0
+lag_growth = -0.43
+cores = { "ingestion-service" = 0.922, "ingestion-edge" = 0.3, "kafka" = 0.207, "stream-engines" = 0.968, "timescaledb" = 0.173, "alert-service-detector" = 0.653, "rest-of-platform" = 0.293 }
+waiting = { "ingestion-service" = 0.279, "ingestion-edge" = 0.262, "kafka" = 0.119, "stream-engines" = 0.656, "timescaledb" = 0.044, "alert-service-detector" = 0.313, "rest-of-platform" = 0.244 }
+host_busy = 3.875
+pressure = 0.747
 
 [[point]]
-sweep = 10
-block = "K"
-role = "check"
-rate = 200
-processors = 2
-ingestion_workers = 2
-detector_workers = 1
-busy_loops = 0
-sensors = 64
-outside_extra = -0.177
-passed = true
-p95_ms = 29.6
-mean_ms = 21.4
-connections = 8.7
-lag_growth = -0.01
-cores = { "ingestion-service" = 0.3, "ingestion-edge" = 0.062, "kafka" = 0.127, "stream-engines" = 0.694, "timescaledb" = 0.095, "alert-service-detector" = 0.313, "rest-of-platform" = 0.254 }
-waiting = { "ingestion-service" = 0.24, "ingestion-edge" = 0.072, "kafka" = 0.134, "stream-engines" = 0.799, "timescaledb" = 0.045, "alert-service-detector" = 0.21, "rest-of-platform" = 0.33 }
-host_busy = 2.166
-pressure = 0.646
-
-[[point]]
-sweep = 10
-block = "K"
-role = "check"
+sweep = 14
+block = "C"
+role = "fit"
 rate = 300
-processors = 3
+processors = 4
 ingestion_workers = 2
 detector_workers = 1
-busy_loops = 0
+busy_loops = 1
 sensors = 64
-outside_extra = -0.081
+outside_extra = 0.013
 passed = true
-p95_ms = 29.8
-mean_ms = 20.9
-connections = 13.3
+p95_ms = 35.9
+mean_ms = 22.4
+connections = 18.8
 lag_growth = -0.03
-cores = { "ingestion-service" = 0.472, "ingestion-edge" = 0.108, "kafka" = 0.174, "stream-engines" = 0.758, "timescaledb" = 0.11, "alert-service-detector" = 0.472, "rest-of-platform" = 0.296 }
-waiting = { "ingestion-service" = 0.139, "ingestion-edge" = 0.056, "kafka" = 0.094, "stream-engines" = 0.365, "timescaledb" = 0.017, "alert-service-detector" = 0.101, "rest-of-platform" = 0.209 }
-host_busy = 2.759
-pressure = 0.461
+cores = { "ingestion-service" = 0.392, "ingestion-edge" = 0.091, "kafka" = 0.14, "stream-engines" = 0.746, "timescaledb" = 0.111, "alert-service-detector" = 0.274, "rest-of-platform" = 0.238 }
+waiting = { "ingestion-service" = 0.117, "ingestion-edge" = 0.069, "kafka" = 0.083, "stream-engines" = 0.343, "timescaledb" = 0.026, "alert-service-detector" = 0.079, "rest-of-platform" = 0.19 }
+host_busy = 3.225
+pressure = 0.387
 
 [[point]]
-sweep = 10
-block = "K"
-role = "check"
-rate = 350
-processors = 2
-ingestion_workers = 2
-detector_workers = 1
-busy_loops = 0
-sensors = 64
-outside_extra = -0.177
-passed = true
-p95_ms = 49.7
-mean_ms = 27.2
-connections = 22.1
-lag_growth = -0.16
-cores = { "ingestion-service" = 0.433, "ingestion-edge" = 0.105, "kafka" = 0.124, "stream-engines" = 0.573, "timescaledb" = 0.09, "alert-service-detector" = 0.411, "rest-of-platform" = 0.256 }
-waiting = { "ingestion-service" = 0.462, "ingestion-edge" = 0.155, "kafka" = 0.153, "stream-engines" = 1.328, "timescaledb" = 0.086, "alert-service-detector" = 0.38, "rest-of-platform" = 0.451 }
-host_busy = 2.311
-pressure = 0.858
-
-[[point]]
-sweep = 10
-block = "K"
-role = "check"
-rate = 450
-processors = 2
-ingestion_workers = 2
-detector_workers = 1
-busy_loops = 0
-sensors = 64
-outside_extra = -0.177
-passed = true
-p95_ms = 185.1
-mean_ms = 55.3
-connections = 70.4
-lag_growth = 0.04
-cores = { "ingestion-service" = 0.482, "ingestion-edge" = 0.156, "kafka" = 0.085, "stream-engines" = 0.504, "timescaledb" = 0.094, "alert-service-detector" = 0.426, "rest-of-platform" = 0.249 }
-waiting = { "ingestion-service" = 0.656, "ingestion-edge" = 0.262, "kafka" = 0.112, "stream-engines" = 1.465, "timescaledb" = 0.121, "alert-service-detector" = 0.426, "rest-of-platform" = 0.453 }
-host_busy = 2.331
-pressure = 0.88
-
-[[point]]
-sweep = 10
-block = "K"
-role = "check"
+sweep = 14
+block = "C"
+role = "fit"
 rate = 500
-processors = 3
+processors = 4
 ingestion_workers = 2
 detector_workers = 1
-busy_loops = 0
+busy_loops = 1
 sensors = 64
-outside_extra = -0.081
+outside_extra = 0.013
 passed = true
-p95_ms = 43.2
-mean_ms = 25.7
-connections = 32.8
-lag_growth = 0.19
-cores = { "ingestion-service" = 0.612, "ingestion-edge" = 0.154, "kafka" = 0.146, "stream-engines" = 0.845, "timescaledb" = 0.137, "alert-service-detector" = 0.553, "rest-of-platform" = 0.323 }
-waiting = { "ingestion-service" = 0.257, "ingestion-edge" = 0.11, "kafka" = 0.094, "stream-engines" = 0.634, "timescaledb" = 0.04, "alert-service-detector" = 0.166, "rest-of-platform" = 0.276 }
-host_busy = 3.14
-pressure = 0.654
+p95_ms = 60.0
+mean_ms = 28.6
+connections = 44.2
+lag_growth = 0.03
+cores = { "ingestion-service" = 0.602, "ingestion-edge" = 0.157, "kafka" = 0.168, "stream-engines" = 0.82, "timescaledb" = 0.135, "alert-service-detector" = 0.389, "rest-of-platform" = 0.253 }
+waiting = { "ingestion-service" = 0.223, "ingestion-edge" = 0.159, "kafka" = 0.109, "stream-engines" = 0.496, "timescaledb" = 0.032, "alert-service-detector" = 0.136, "rest-of-platform" = 0.238 }
+host_busy = 3.728
+pressure = 0.567
 
 [[point]]
-sweep = 10
-block = "K"
-role = "check"
+sweep = 14
+block = "C"
+role = "fit"
 rate = 650
-processors = 3
-ingestion_workers = 2
-detector_workers = 1
-busy_loops = 0
-sensors = 64
-outside_extra = -0.081
-passed = true
-p95_ms = 75.4
-mean_ms = 32.0
-connections = 65.7
-lag_growth = -0.4
-cores = { "ingestion-service" = 0.729, "ingestion-edge" = 0.206, "kafka" = 0.105, "stream-engines" = 0.806, "timescaledb" = 0.142, "alert-service-detector" = 0.606, "rest-of-platform" = 0.326 }
-waiting = { "ingestion-service" = 0.403, "ingestion-edge" = 0.174, "kafka" = 0.075, "stream-engines" = 0.905, "timescaledb" = 0.065, "alert-service-detector" = 0.214, "rest-of-platform" = 0.324 }
-host_busy = 3.32
-pressure = 0.79
-
-[[point]]
-sweep = 9
-block = "S9"
-role = "check"
-rate = 450
 processors = 4
 ingestion_workers = 2
 detector_workers = 1
-busy_loops = 0
+busy_loops = 1
 sensors = 64
-outside_extra = 0.66
+outside_extra = 0.013
 passed = true
-p95_ms = 143.4
-lag_growth = 0.56
-cores = { "ingestion-service" = 0.623, "ingestion-edge" = 0.174, "kafka" = 0.148, "stream-engines" = 1.262, "timescaledb" = 0.101, "alert-service-detector" = 0.532, "rest-of-platform" = 0.345 }
-waiting = { "ingestion-service" = 0.279, "ingestion-edge" = 0.218, "kafka" = 0.097, "stream-engines" = 1.0, "timescaledb" = 0.04, "alert-service-detector" = 0.174 }
+p95_ms = 118.1
+mean_ms = 39.8
+connections = 78.6
+lag_growth = 0.14
+cores = { "ingestion-service" = 0.731, "ingestion-edge" = 0.22, "kafka" = 0.161, "stream-engines" = 0.839, "timescaledb" = 0.143, "alert-service-detector" = 0.436, "rest-of-platform" = 0.268 }
+waiting = { "ingestion-service" = 0.374, "ingestion-edge" = 0.24, "kafka" = 0.115, "stream-engines" = 0.755, "timescaledb" = 0.057, "alert-service-detector" = 0.201, "rest-of-platform" = 0.269 }
+host_busy = 3.958
+pressure = 0.726
 
 [[point]]
-sweep = 9
-block = "S9"
-role = "check"
-rate = 600
+sweep = 14
+block = "C"
+role = "fit"
+rate = 300
 processors = 4
 ingestion_workers = 2
 detector_workers = 1
-busy_loops = 0
+busy_loops = 2
 sensors = 64
-outside_extra = 0.66
-passed = true
-p95_ms = 278.8
-lag_growth = -2.59
-cores = { "ingestion-service" = 0.728, "ingestion-edge" = 0.257, "kafka" = 0.091, "stream-engines" = 1.018, "timescaledb" = 0.119, "alert-service-detector" = 0.584, "rest-of-platform" = 0.371 }
-waiting = { "ingestion-service" = 0.31, "ingestion-edge" = 0.271, "kafka" = 0.066, "stream-engines" = 0.895, "timescaledb" = 0.04, "alert-service-detector" = 0.163 }
+outside_extra = 0.013
+passed = false
+bistable = true
+p95_ms = 1635.5
+mean_ms = 236.1
+connections = 40.9
+lag_growth = 0.26
+cores = { "ingestion-service" = 0.364, "ingestion-edge" = 0.104, "kafka" = 0.113, "stream-engines" = 0.712, "timescaledb" = 0.11, "alert-service-detector" = 0.241, "rest-of-platform" = 0.217 }
+waiting = { "ingestion-service" = 0.21, "ingestion-edge" = 0.115, "kafka" = 0.101, "stream-engines" = 0.566, "timescaledb" = 0.034, "alert-service-detector" = 0.129, "rest-of-platform" = 0.227 }
+host_busy = 3.856
+pressure = 0.546
 
 [[point]]
-sweep = 9
-block = "S9"
-role = "check"
-rate = 750
+sweep = 14
+block = "C"
+role = "fit"
+rate = 500
 processors = 4
 ingestion_workers = 2
 detector_workers = 1
-busy_loops = 0
+busy_loops = 2
 sensors = 64
-outside_extra = 0.66
-passed = false
-p95_ms = 543.4
-lag_growth = 104.18
-cores = { "ingestion-service" = 0.834, "ingestion-edge" = 0.386, "kafka" = 0.06, "stream-engines" = 0.842, "timescaledb" = 0.135, "alert-service-detector" = 0.603, "rest-of-platform" = 0.355 }
-waiting = { "ingestion-service" = 0.355, "ingestion-edge" = 0.36, "kafka" = 0.046, "stream-engines" = 0.944, "timescaledb" = 0.061, "alert-service-detector" = 0.194 }
+outside_extra = 0.014
+passed = true
+lag_growth = 0.11
+cores = { "ingestion-service" = 0.546, "ingestion-edge" = 0.147, "kafka" = 0.142, "stream-engines" = 0.632, "timescaledb" = 0.114, "alert-service-detector" = 0.351, "rest-of-platform" = 0.238 }
+waiting = { "ingestion-service" = 0.403, "ingestion-edge" = 0.203, "kafka" = 0.138, "stream-engines" = 0.824, "timescaledb" = 0.061, "alert-service-detector" = 0.24, "rest-of-platform" = 0.306 }
+host_busy = 3.985
+pressure = 0.754
 
 [[point]]
-sweep = 9
-block = "S9"
-role = "check"
-rate = 900
+sweep = 14
+block = "C"
+role = "fit"
+rate = 650
 processors = 4
 ingestion_workers = 2
 detector_workers = 1
-busy_loops = 0
+busy_loops = 2
 sensors = 64
-outside_extra = 0.66
-passed = false
-p95_ms = 3331.4
-lag_growth = 365.87
-cores = { "ingestion-service" = 0.935, "ingestion-edge" = 0.396, "kafka" = 0.041, "stream-engines" = 0.769, "timescaledb" = 0.149, "alert-service-detector" = 0.605, "rest-of-platform" = 0.319 }
-waiting = { "ingestion-service" = 0.358, "ingestion-edge" = 0.391, "kafka" = 0.037, "stream-engines" = 0.916, "timescaledb" = 0.081, "alert-service-detector" = 0.199 }
-
-[[point]]
-sweep = 9
-block = "S9"
-role = "check"
-rate = 450
-processors = 4
-ingestion_workers = 2
-detector_workers = 2
-busy_loops = 0
-sensors = 64
-member_share = 1.125
-outside_extra = 0.66
+outside_extra = 0.013
 passed = true
-p95_ms = 64.3
-lag_growth = -0.32
-cores = { "ingestion-service" = 0.612, "ingestion-edge" = 0.168, "kafka" = 0.178, "stream-engines" = 0.995, "timescaledb" = 0.125, "alert-service-detector" = 0.613, "rest-of-platform" = 0.345 }
-waiting = { "ingestion-service" = 0.221, "ingestion-edge" = 0.183, "kafka" = 0.102, "stream-engines" = 0.628, "timescaledb" = 0.03, "alert-service-detector" = 0.227 }
+p95_ms = 409.2
+mean_ms = 119.0
+connections = 177.5
+lag_growth = -0.47
+cores = { "ingestion-service" = 0.646, "ingestion-edge" = 0.259, "kafka" = 0.099, "stream-engines" = 0.572, "timescaledb" = 0.122, "alert-service-detector" = 0.351, "rest-of-platform" = 0.25 }
+waiting = { "ingestion-service" = 0.542, "ingestion-edge" = 0.336, "kafka" = 0.1, "stream-engines" = 1.02, "timescaledb" = 0.099, "alert-service-detector" = 0.272, "rest-of-platform" = 0.337 }
+host_busy = 3.993
+pressure = 0.851
 
 [[point]]
-sweep = 9
-block = "S9"
-role = "check"
-rate = 600
+sweep = 14
+block = "E"
+role = "fit"
+rate = 300
 processors = 4
-ingestion_workers = 2
-detector_workers = 2
+ingestion_workers = 1
+detector_workers = 1
 busy_loops = 0
 sensors = 64
-member_share = 1.125
-outside_extra = 0.66
+outside_extra = 0.02
 passed = true
-p95_ms = 263.7
-lag_growth = 9.05
-cores = { "ingestion-service" = 0.723, "ingestion-edge" = 0.257, "kafka" = 0.123, "stream-engines" = 0.887, "timescaledb" = 0.133, "alert-service-detector" = 0.676, "rest-of-platform" = 0.367 }
-waiting = { "ingestion-service" = 0.288, "ingestion-edge" = 0.282, "kafka" = 0.081, "stream-engines" = 0.741, "timescaledb" = 0.043, "alert-service-detector" = 0.305 }
+p95_ms = 43.1
+mean_ms = 26.0
+connections = 20.3
+lag_growth = -0.07
+cores = { "ingestion-service" = 0.475, "ingestion-edge" = 0.124, "kafka" = 0.158, "stream-engines" = 0.78, "timescaledb" = 0.111, "alert-service-detector" = 0.365, "rest-of-platform" = 0.29 }
+waiting = { "ingestion-service" = 0.039, "ingestion-edge" = 0.041, "kafka" = 0.047, "stream-engines" = 0.16, "timescaledb" = 0.012, "alert-service-detector" = 0.038, "rest-of-platform" = 0.131 }
+host_busy = 2.657
+pressure = 0.271
 
 [[point]]
-sweep = 9
-block = "S9"
-role = "check"
-rate = 750
+sweep = 14
+block = "E"
+role = "fit"
+rate = 500
 processors = 4
-ingestion_workers = 2
-detector_workers = 2
+ingestion_workers = 1
+detector_workers = 1
 busy_loops = 0
 sensors = 64
-member_share = 1.125
-outside_extra = 0.66
-passed = false
-p95_ms = 520.0
-lag_growth = 130.98
-cores = { "ingestion-service" = 0.813, "ingestion-edge" = 0.348, "kafka" = 0.086, "stream-engines" = 0.798, "timescaledb" = 0.137, "alert-service-detector" = 0.668, "rest-of-platform" = 0.347 }
-waiting = { "ingestion-service" = 0.342, "ingestion-edge" = 0.342, "kafka" = 0.062, "stream-engines" = 0.85, "timescaledb" = 0.058, "alert-service-detector" = 0.368 }
-
-[[point]]
-sweep = 9
-block = "S9"
-role = "check"
-rate = 900
-processors = 4
-ingestion_workers = 2
-detector_workers = 2
-busy_loops = 0
-sensors = 64
-member_share = 1.125
-outside_extra = 0.66
-passed = false
-p95_ms = 24771.8
-lag_growth = 271.24
-cores = { "ingestion-service" = 0.91, "ingestion-edge" = 0.389, "kafka" = 0.048, "stream-engines" = 0.722, "timescaledb" = 0.154, "alert-service-detector" = 0.666, "rest-of-platform" = 0.317 }
-waiting = { "ingestion-service" = 0.401, "ingestion-edge" = 0.378, "kafka" = 0.041, "stream-engines" = 0.907, "timescaledb" = 0.074, "alert-service-detector" = 0.507 }
-
-[[point]]
-sweep = 9
-block = "S9"
-role = "check"
-rate = 450
-processors = 4
-ingestion_workers = 2
-detector_workers = 3
-busy_loops = 0
-sensors = 64
-member_share = 1.266
-outside_extra = 0.66
+outside_extra = 0.014
 passed = true
-p95_ms = 109.5
-lag_growth = -0.11
-cores = { "ingestion-service" = 0.599, "ingestion-edge" = 0.171, "kafka" = 0.175, "stream-engines" = 0.956, "timescaledb" = 0.129, "alert-service-detector" = 0.654, "rest-of-platform" = 0.355 }
-waiting = { "ingestion-service" = 0.229, "ingestion-edge" = 0.194, "kafka" = 0.11, "stream-engines" = 0.592, "timescaledb" = 0.028, "alert-service-detector" = 0.296 }
+p95_ms = 48.0
+mean_ms = 24.5
+connections = 36.2
+lag_growth = 0.04
+cores = { "ingestion-service" = 0.558, "ingestion-edge" = 0.159, "kafka" = 0.14, "stream-engines" = 0.836, "timescaledb" = 0.133, "alert-service-detector" = 0.378, "rest-of-platform" = 0.274 }
+waiting = { "ingestion-service" = 0.054, "ingestion-edge" = 0.077, "kafka" = 0.05, "stream-engines" = 0.245, "timescaledb" = 0.02, "alert-service-detector" = 0.051, "rest-of-platform" = 0.157 }
+host_busy = 2.815
+pressure = 0.336
 
 [[point]]
-sweep = 9
-block = "S9"
-role = "check"
-rate = 600
+sweep = 14
+block = "E"
+role = "fit"
+rate = 700
 processors = 4
-ingestion_workers = 2
-detector_workers = 3
+ingestion_workers = 1
+detector_workers = 1
 busy_loops = 0
 sensors = 64
-member_share = 1.266
-outside_extra = 0.66
+outside_extra = 0.013
 passed = true
-p95_ms = 309.3
-lag_growth = 4.33
-cores = { "ingestion-service" = 0.728, "ingestion-edge" = 0.254, "kafka" = 0.135, "stream-engines" = 0.828, "timescaledb" = 0.13, "alert-service-detector" = 0.74, "rest-of-platform" = 0.358 }
-waiting = { "ingestion-service" = 0.316, "ingestion-edge" = 0.286, "kafka" = 0.09, "stream-engines" = 0.761, "timescaledb" = 0.042, "alert-service-detector" = 0.417 }
+p95_ms = 105.9
+mean_ms = 35.4
+connections = 81.9
+lag_growth = 0.23
+cores = { "ingestion-service" = 0.731, "ingestion-edge" = 0.245, "kafka" = 0.132, "stream-engines" = 0.945, "timescaledb" = 0.161, "alert-service-detector" = 0.439, "rest-of-platform" = 0.292 }
+waiting = { "ingestion-service" = 0.064, "ingestion-edge" = 0.145, "kafka" = 0.053, "stream-engines" = 0.361, "timescaledb" = 0.028, "alert-service-detector" = 0.075, "rest-of-platform" = 0.189 }
+host_busy = 3.298
+pressure = 0.434
 
 [[point]]
-sweep = 9
-block = "S9"
-role = "check"
-rate = 750
+sweep = 14
+block = "E"
+role = "fit"
+rate = 300
 processors = 4
-ingestion_workers = 2
-detector_workers = 3
+ingestion_workers = 3
+detector_workers = 1
 busy_loops = 0
 sensors = 64
-member_share = 1.266
-outside_extra = 0.66
-passed = false
-p95_ms = 763.8
-lag_growth = 96.76
-cores = { "ingestion-service" = 0.811, "ingestion-edge" = 0.35, "kafka" = 0.068, "stream-engines" = 0.752, "timescaledb" = 0.138, "alert-service-detector" = 0.724, "rest-of-platform" = 0.359 }
-waiting = { "ingestion-service" = 0.356, "ingestion-edge" = 0.358, "kafka" = 0.05, "stream-engines" = 0.879, "timescaledb" = 0.071, "alert-service-detector" = 0.498 }
+outside_extra = 0.017
+passed = true
+p95_ms = 35.6
+mean_ms = 22.4
+connections = 17.0
+lag_growth = 0.01
+cores = { "ingestion-service" = 0.602, "ingestion-edge" = 0.126, "kafka" = 0.236, "stream-engines" = 0.79, "timescaledb" = 0.114, "alert-service-detector" = 0.437, "rest-of-platform" = 0.291 }
+waiting = { "ingestion-service" = 0.105, "ingestion-edge" = 0.05, "kafka" = 0.082, "stream-engines" = 0.215, "timescaledb" = 0.012, "alert-service-detector" = 0.052, "rest-of-platform" = 0.164 }
+host_busy = 2.957
+pressure = 0.365
 
 [[point]]
-sweep = 9
-block = "S9"
-role = "check"
-rate = 900
+sweep = 14
+block = "E"
+role = "fit"
+rate = 500
 processors = 4
-ingestion_workers = 2
-detector_workers = 3
+ingestion_workers = 3
+detector_workers = 1
 busy_loops = 0
 sensors = 64
-member_share = 1.266
-outside_extra = 0.66
-passed = false
-p95_ms = 30447.5
-lag_growth = 193.19
-cores = { "ingestion-service" = 0.936, "ingestion-edge" = 0.327, "kafka" = 0.034, "stream-engines" = 0.705, "timescaledb" = 0.155, "alert-service-detector" = 0.736, "rest-of-platform" = 0.317 }
-waiting = { "ingestion-service" = 0.398, "ingestion-edge" = 0.376, "kafka" = 0.031, "stream-engines" = 0.927, "timescaledb" = 0.076, "alert-service-detector" = 0.568 }
+outside_extra = 0.014
+passed = true
+p95_ms = 48.4
+mean_ms = 26.6
+connections = 35.2
+lag_growth = -0.09
+cores = { "ingestion-service" = 0.761, "ingestion-edge" = 0.177, "kafka" = 0.23, "stream-engines" = 0.876, "timescaledb" = 0.136, "alert-service-detector" = 0.477, "rest-of-platform" = 0.284 }
+waiting = { "ingestion-service" = 0.179, "ingestion-edge" = 0.102, "kafka" = 0.098, "stream-engines" = 0.33, "timescaledb" = 0.021, "alert-service-detector" = 0.077, "rest-of-platform" = 0.197 }
+host_busy = 3.283
+pressure = 0.482
+
+[[point]]
+sweep = 14
+block = "E"
+role = "fit"
+rate = 700
+processors = 4
+ingestion_workers = 3
+detector_workers = 1
+busy_loops = 0
+sensors = 64
+outside_extra = 0.013
+passed = true
+p95_ms = 81.0
+mean_ms = 33.1
+connections = 69.6
+lag_growth = -0.51
+cores = { "ingestion-service" = 0.939, "ingestion-edge" = 0.244, "kafka" = 0.227, "stream-engines" = 0.952, "timescaledb" = 0.163, "alert-service-detector" = 0.531, "rest-of-platform" = 0.307 }
+waiting = { "ingestion-service" = 0.296, "ingestion-edge" = 0.181, "kafka" = 0.107, "stream-engines" = 0.489, "timescaledb" = 0.034, "alert-service-detector" = 0.124, "rest-of-platform" = 0.231 }
+host_busy = 3.711
+pressure = 0.653
