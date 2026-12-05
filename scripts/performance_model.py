@@ -412,8 +412,8 @@ def step(model: dict, host: Host, allot: dict, rate: float, prev: State | None) 
     # other parts asked for the second before; past that, clients wait in the kernel's accept queue, outside
     # the platform. Of what it takes, what fits under the ingest path's bound is admitted, the rest refused.
     # In steady overload each refusal comes back as a retry: the first attempts are the readings taken less
-    # those refused. A reading the edge did not take stays with its client and is offered again (ADR-0052
-    # dec 1): the second's offer is the rate and what waited outside.
+    # those refused. A reading the edge did not take waits outside it (ADR-0052 dec 3) and its device keeps it
+    # (dec 1), with no timeout: the second's offer is the rate and what waited outside.
     first = 1.0 - (prev.refused / prev.taken if prev and prev.taken > 0 else 0.0)
     # A pooled fleet's clients open connections as their readings in flight grow and as idle ones close:
     # each a handshake at the edge, before the readings it carries.

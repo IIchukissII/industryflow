@@ -329,5 +329,3 @@ def test_the_fleet_sends_no_more_than_its_connections_carry():
     assert s.waiting_outside == pytest.approx(100.0 - s.taken)         # the rest waits with the clients
     later = pm.step(m, host, allot, 100.0, s)
     assert later.taken + later.waiting_outside == pytest.approx(100.0 + s.waiting_outside)  # offered again
-
-

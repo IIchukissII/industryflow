@@ -63,7 +63,7 @@ mean_edge_ms = 2550
 p95_edge_ms = 5400
 tail = 2.9
 refusal_ms = 50
-measured = 2026-12-04
+measured = 2026-12-05
 
 [memory]
 headroom = 1.10
@@ -82,7 +82,7 @@ spread = 3.435
 spread_exponent = 0.7457
 lifetime_s = 1.384
 max_per_rate = 1.067
-measured = 2026-12-04
+measured = 2026-12-05
 
 [checked]
 processors_min = 4
@@ -106,7 +106,7 @@ memory_per_connection_kib = 40
 memory_per_slot_kib = 0.16
 descriptors_own = 15
 stall_exponent = 1.768
-measured = 2026-12-04
+measured = 2026-12-05
 
 [parts.ingestion-service]
 services = ["ingestion-service"]
@@ -125,9 +125,8 @@ batch_stretch = 3.16
 stall_exponent = 4.023
 stall_process_exponent = 0.5069
 batch_per_process = true
-measured = 2026-12-04
+measured = 2026-12-05
 on = 0.009062
-
 
 [parts.kafka]
 services = ["kafka", "zookeeper"]
@@ -140,9 +139,8 @@ batch = 0.0009915
 batch_rate = 590.7
 batch_stretch = 4.392
 stall_exponent = 2.711
-measured = 2026-12-04
+measured = 2026-12-05
 on = 0.01387
-
 
 [parts.stream-engines]
 services = ["spark-streaming", "spark-aggregations"]
@@ -152,7 +150,7 @@ work = 0.0
 stall_scale = 0.7952
 on = 0.9001
 stall_exponent = 4.168
-measured = 2026-12-04
+measured = 2026-12-05
 
 [parts.timescaledb]
 services = ["timescaledb"]
@@ -161,7 +159,7 @@ work = 0.0001267
 stall_scale = 0.3022
 on = 0.03934
 stall_exponent = 4.149
-measured = 2026-12-04
+measured = 2026-12-05
 
 [parts.alert-service-detector]
 services = ["alert-service-detector"]
@@ -181,7 +179,7 @@ batch_rate = 310.2
 batch_stretch = 1.421
 stall_exponent = 4.131
 stall_process_exponent = 0.7186
-measured = 2026-12-04
+measured = 2026-12-05
 
 [parts.rest-of-platform]
 services = []
@@ -190,4 +188,4 @@ work = 0.0001396
 on = 0.08738
 stall_scale = 0.7681
 stall_exponent = 1.347
-measured = 2026-12-04
+measured = 2026-12-05

@@ -35,6 +35,16 @@ WAIT_RMS = {"fit": 0.05, "check": 0.2}
 CONNECTIONS_LOG_RMS = {"fit": 0.4, "check": 0.6}
 
 
+def served(last) -> bool:
+    """Whether the model's edge takes every reading offered at a point (none left outside)."""
+    return last.outside <= 1e-6 * max(last.rate, 1.0)
+
+
+def rms_of(errors: list, role: str) -> float:
+    assert errors, f"{role}: no point scored"
+    return math.sqrt(sum(e * e for e in errors) / len(errors))
+
+
 def predict(pt: dict):
     model = pm.load()
     model.setdefault("host", {})["outside"] = float(model["host"].get("outside", 0.0)) + pt["outside_extra"]
@@ -88,8 +98,8 @@ def test_the_ingest_p95_is_predicted(predicted, role):
     rows = [(pt, last) for pt, _, last in predicted
             if pt["role"] == role and pt.get("p95_ms", math.inf) < LATENCY_SERVED_MS]
     errors = [math.log(max(last.p95_ms, 1.0)) - math.log(pt["p95_ms"])
-              for pt, last in rows if math.isfinite(last.p95_ms)]
-    rms = math.sqrt(sum(e * e for e in errors) / len(errors))
+              for pt, last in rows if served(last)]
+    rms = rms_of(errors, role)
     assert rms <= P95_LOG_RMS[role], f"{role}: {rms:.3f} ({len(rows) - len(errors)} not served in the model)"
 
 
@@ -97,8 +107,8 @@ def test_the_ingest_p95_is_predicted(predicted, role):
 def test_the_ingest_mean_is_predicted(predicted, role):
     rows = [(pt, last) for pt, _, last in predicted if pt["role"] == role and "mean_ms" in pt]
     errors = [math.log(max(last.mean_ms, 1.0)) - math.log(pt["mean_ms"])
-              for pt, last in rows if math.isfinite(last.p95_ms)]
-    rms = math.sqrt(sum(e * e for e in errors) / len(errors))
+              for pt, last in rows if served(last)]
+    rms = rms_of(errors, role)
     assert rms <= MEAN_LOG_RMS[role], f"{role}: {rms:.3f} ({len(rows) - len(errors)} not served in the model)"
 
 
@@ -114,6 +124,6 @@ def test_each_parts_processor_wait_is_predicted(predicted, role):
 def test_the_edges_connections_are_predicted(predicted, role):
     rows = [(pt, last) for pt, _, last in predicted if pt["role"] == role and pt.get("connections")]
     errors = [math.log(max(last.connections, 1.0)) - math.log(pt["connections"])
-              for pt, last in rows if math.isfinite(last.p95_ms)]
-    rms = math.sqrt(sum(e * e for e in errors) / len(errors))
+              for pt, last in rows if served(last)]
+    rms = rms_of(errors, role)
     assert rms <= CONNECTIONS_LOG_RMS[role], f"{role}: {rms:.3f} ({len(rows) - len(errors)} not served in the model)"
