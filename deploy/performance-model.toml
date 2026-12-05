@@ -30,9 +30,9 @@
 #              batch; batch_rate cycles per second over (1 + its wait) ** batch_stretch; batch_per_process). Wait
 #              per processor-second: stall_scale * contention ** stall_exponent * processes **
 #              stall_process_exponent. per_process: processors one process can use; var: its process count's
-#              variable; wait_s: a member's wall time on a store per message (a member's second is its processor
-#              time, its wait for one and these waits, its time at rest and per batch included); ack_s: the
-#              stream's acknowledgement per reading; path: edge, ingest or none. Memory: memory_per_rate_kib, memory_per_item_kib,
+#              variable; wait_s: a member's wall time on a store per message, measured, not fitted (a member's second is its processor
+#              time, its wait for one and these waits, its time at rest and per batch included); path: edge,
+#              ingest or none. Memory: memory_per_rate_kib, memory_per_item_kib,
 #              memory_per_connection_kib, memory_hot_share, memory_per_slot_kib; descriptors_own: an edge worker's
 #              own descriptors; cpu_shares: a service's processor share.
 
@@ -40,7 +40,7 @@
 work_per_processor = 104000
 processors = 4
 swap_mib = 4095
-measured = 2026-12-01
+measured = 2026-12-05
 
 [criteria]
 p95_ms = 500
@@ -48,17 +48,17 @@ lag_growth_per_second = 12.5
 
 [host]
 outside = 0.366
-measured = 2026-12-03
+measured = 2026-12-05
 
 [latency]
-mean_base_ms = 17.32
-mean_process_ms = 0.6573
-mean_wait_ms = 28.95
-mean_wait_exponent = 2.704
-p95_base_ms = 24.01
-p95_process_ms = 3.553
-p95_wait_ms = 108.4
-p95_wait_exponent = 3.042
+mean_base_ms = 17.44
+mean_process_ms = 0.6285
+mean_wait_ms = 32.82
+mean_wait_exponent = 2.881
+p95_base_ms = 25.18
+p95_process_ms = 3.572
+p95_wait_ms = 118.4
+p95_wait_exponent = 3.245
 mean_edge_ms = 2550
 p95_edge_ms = 5400
 tail = 2.9
@@ -68,19 +68,18 @@ measured = 2026-12-05
 [memory]
 headroom = 1.10
 swap_slowdown = 0.025
-measured = 2026-12-01
+measured = 2026-12-05
 
 [ingest]
 part = "ingestion-service"
 edge = "ingestion-edge"
-stream = "kafka"
 reading_interval_s = 0.67
 fleet = "devices"
 
 [pool]
-spread = 3.435
-spread_exponent = 0.7457
-lifetime_s = 1.384
+spread = 3.227
+spread_exponent = 0.7923
+lifetime_s = 1.492
 max_per_rate = 1.067
 measured = 2026-12-05
 
@@ -89,7 +88,7 @@ processors_min = 4
 processors_max = 4
 rate_max = 900
 new_connections_max = 0
-measured = 2026-12-03
+measured = 2026-12-05
 
 [checked.processes]
 INGESTION_WORKERS = 3
@@ -99,13 +98,13 @@ ALERT_DETECTOR_WORKERS = 3
 services = ["ingestion-edge"]
 path = "edge"
 rest = 0.0
-work = 0.0003071
+work = 0.0003229
 work_connection = 0.0022
-stall_scale = 0.9516
+stall_scale = 0.8475
 memory_per_connection_kib = 40
 memory_per_slot_kib = 0.16
 descriptors_own = 15
-stall_exponent = 1.768
+stall_exponent = 1.54
 measured = 2026-12-05
 
 [parts.ingestion-service]
@@ -113,79 +112,78 @@ services = ["ingestion-service"]
 path = "ingest"
 var = "INGESTION_WORKERS"
 per_process = 1.0
-rest = 0.03103
-rest_per_process = 0.003142
-work = 0.0008229
+rest = 0.03185
+rest_per_process = 0.003151
+work = 0.0007404
 work_refused = 0.0
-stall_scale = 0.273
+stall_scale = 0.2627
 memory_per_item_kib = 180
-batch = 0.001223
-batch_rate = 208
-batch_stretch = 3.16
-stall_exponent = 4.023
-stall_process_exponent = 0.5069
+batch = 0.001182
+batch_rate = 244.4
+batch_stretch = 2.635
+stall_exponent = 4.046
+stall_process_exponent = 0.4972
 batch_per_process = true
 measured = 2026-12-05
-on = 0.009062
+on = 0.009044
 
 [parts.kafka]
 services = ["kafka", "zookeeper"]
-rest = 0.03528
+rest = 0.03459
 rest_per_ingest_process = 0.0
 work = 0.0
-ack_s = 0.000648
-stall_scale = 0.642
-batch = 0.0009915
-batch_rate = 590.7
-batch_stretch = 4.392
-stall_exponent = 2.711
+stall_scale = 0.615
+batch = 0.0009449
+batch_rate = 586.2
+batch_stretch = 4.264
+stall_exponent = 2.557
 measured = 2026-12-05
-on = 0.01387
+on = 0.01406
 
 [parts.stream-engines]
 services = ["spark-streaming", "spark-aggregations"]
 cpu_shares = 256
-rest = 0.03094
+rest = 0.03114
 work = 0.0
-stall_scale = 0.7952
-on = 0.9001
-stall_exponent = 4.168
+stall_scale = 0.7807
+on = 0.901
+stall_exponent = 4.187
 measured = 2026-12-05
 
 [parts.timescaledb]
 services = ["timescaledb"]
-rest = 0.02711
-work = 0.0001267
-stall_scale = 0.3022
-on = 0.03934
-stall_exponent = 4.149
+rest = 0.02757
+work = 0.000129
+stall_scale = 0.2929
+on = 0.03921
+stall_exponent = 4
 measured = 2026-12-05
 
 [parts.alert-service-detector]
 services = ["alert-service-detector"]
 var = "ALERT_DETECTOR_WORKERS"
 per_process = 1.0
-rest = 0.04457
-on = 0.005441
-rest_per_process = 0.1346
+rest = 0.0445
+on = 0.005404
+rest_per_process = 0.142
 connections_role = "alert_service_user"
 connections_first = 5
 connections_per_process = 2
-work = 0.0003423
-wait_s = 0.0001364
-stall_scale = 0.2533
-batch = 0.001719
-batch_rate = 310.2
-batch_stretch = 1.421
-stall_exponent = 4.131
-stall_process_exponent = 0.7186
+work = 0.0003468
+wait_s = 0.0001538
+stall_scale = 0.2416
+batch = 0.001764
+batch_rate = 315.2
+batch_stretch = 1.741
+stall_exponent = 3.823
+stall_process_exponent = 0.7424
 measured = 2026-12-05
 
 [parts.rest-of-platform]
 services = []
-rest = 0.1758
-work = 0.0001396
-on = 0.08738
-stall_scale = 0.7681
-stall_exponent = 1.347
+rest = 0.1803
+work = 0.00014
+on = 0.08508
+stall_scale = 0.7595
+stall_exponent = 1.321
 measured = 2026-12-05

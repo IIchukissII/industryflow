@@ -401,7 +401,6 @@ def step(model: dict, host: Host, allot: dict, rate: float, prev: State | None) 
     pq = {k: (prev.parts[k].queue if prev else 0.0) for k in parts}
     backlog = prev.backlog if prev else 0.0
     ingest, edge = model["ingest"]["part"], model["ingest"]["edge"]
-    stream = model["ingest"]["stream"]
     n_ingest = allot[ingest].processes
 
     # The host's contention, from the processor its parts asked for the second before (a state, ADR-0051 dec 1).
@@ -553,10 +552,6 @@ def step(model: dict, host: Host, allot: dict, rate: float, prev: State | None) 
         wall = float(p.get("wait_s", 0.0))
         fixed = (essential(p, a, n_ingest, want, r[k]) + on(p, want)) / host.speed
         wall_rate = walled(p, a, fixed, r[k], host) if wall > 0 else math.inf
-        if p.get("path") == "ingest":
-            # Each reading waits for the stream's acknowledgement, a stage every ingest process shares.
-            ack = float(parts[stream].get("ack_s", 0.0))
-            wall_rate = min(wall_rate, host.speed / (ack * (1 + r[stream])) if ack > 0 else math.inf)
         want = arrivals[k] + (pq[k] / TICK if p.get("path") is None else 0.0)
         ps.served = min(want, cpu_rate, wall_rate)
         ps.utilisation = need[k] / cap[k] if cap[k] > 0 else math.inf
