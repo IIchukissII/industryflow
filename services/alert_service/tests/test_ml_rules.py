@@ -15,6 +15,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 import rules_engine  # noqa: E402
 from fake_alert_store import FakeAlertStore  # noqa: E402
 from feature_store import FeatureStore  # noqa: E402
+from industryflow_contracts import testing  # noqa: E402
 from rules_engine import RulesEngine  # noqa: E402
 from test_drift_rules import _FakeResp, _FakeSession  # noqa: E402
 
@@ -47,7 +48,7 @@ def _patch_ml(monkeypatch, payload):
 
 
 def _engine(readings_age_s):
-    fs = FeatureStore(use_memory=True)
+    fs = FeatureStore(client=testing.AnyLoopRedis(decode_responses=True))
     now = datetime.now(timezone.utc)
     for name, age in readings_age_s.items():
         asyncio.run(fs.store_reading(CO, EQ, name, (now - timedelta(seconds=age)).isoformat(), 1.0))
