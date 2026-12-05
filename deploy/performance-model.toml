@@ -18,9 +18,9 @@
 # [ingest]     the ingest path's parts; reading_interval_s: the reference fleet's time between two readings of
 #              one device; fleet: devices (each keeps its own connection) or pooled (clients multiplex readings
 #              over pools of connections, [pool]).
-# [pool]       a pooled fleet's clients: per_in_flight connections per reading in flight at the device, at most
-#              max_per_rate per reading/s offered; an idle connection closes after lifetime_s (survivors
-#              e^(-1/lifetime_s) per second); each new one a handshake at the edge (work_connection). Measured
+# [pool]       a pooled fleet's clients: u requests under way need u + spread * u ** spread_exponent connections,
+#              at most max_per_rate per reading/s offered (the clients' own limit); a connection no request uses
+#              closes after lifetime_s idle; each new one a handshake at the edge (work_connection). Measured
 #              with the edge's keepalive 1.5 s and clients of 60 readings/s and 64 connections each.
 # [checked]    the processors, rates, new connections per second and process counts the model was checked
 #              over; outside them a result is an extrapolation.
@@ -51,19 +51,19 @@ outside = 0.366
 measured = 2026-12-03
 
 [latency]
-mean_base_ms = 18.84
-mean_process_ms = 0.6538
-mean_wait_ms = 26.68
-mean_wait_exponent = 2.419
-p95_base_ms = 24.48
-p95_process_ms = 3.569
-p95_wait_ms = 112.7
-p95_wait_exponent = 2.782
+mean_base_ms = 17.32
+mean_process_ms = 0.6573
+mean_wait_ms = 28.95
+mean_wait_exponent = 2.704
+p95_base_ms = 24.01
+p95_process_ms = 3.553
+p95_wait_ms = 108.4
+p95_wait_exponent = 3.042
 mean_edge_ms = 2550
 p95_edge_ms = 5400
 tail = 2.9
 refusal_ms = 50
-measured = 2026-12-04
+measured = 2026-12-05
 
 [memory]
 headroom = 1.10
@@ -78,10 +78,11 @@ reading_interval_s = 0.67
 fleet = "devices"
 
 [pool]
-per_in_flight = 2.572
-lifetime_s = 3.371
+spread = 3.435
+spread_exponent = 0.7457
+lifetime_s = 1.384
 max_per_rate = 1.067
-measured = 2026-12-04
+measured = 2026-12-05
 
 [checked]
 processors_min = 4
@@ -98,91 +99,93 @@ ALERT_DETECTOR_WORKERS = 3
 services = ["ingestion-edge"]
 path = "edge"
 rest = 0.0
-work = 0.0003097
+work = 0.0003071
 work_connection = 0.0022
-stall_scale = 0.9435
+stall_scale = 0.9516
 memory_per_connection_kib = 40
 memory_per_slot_kib = 0.16
 descriptors_own = 15
-stall_exponent = 1.859
-measured = 2026-12-04
+stall_exponent = 1.768
+measured = 2026-12-05
 
 [parts.ingestion-service]
 services = ["ingestion-service"]
 path = "ingest"
 var = "INGESTION_WORKERS"
 per_process = 1.0
-rest = 0.03131
+rest = 0.03103
 rest_per_process = 0.003142
-work = 0.0008162
+work = 0.0008229
 work_refused = 0.0
-stall_scale = 0.2811
+stall_scale = 0.273
 memory_per_item_kib = 180
-batch = 0.001295
-batch_rate = 211.3
-batch_stretch = 3.216
-stall_exponent = 3.851
-stall_process_exponent = 0.5171
+batch = 0.001223
+batch_rate = 208
+batch_stretch = 3.16
+stall_exponent = 4.023
+stall_process_exponent = 0.5069
 batch_per_process = true
-measured = 2026-12-04
+measured = 2026-12-05
+on = 0.009062
 
 [parts.kafka]
 services = ["kafka", "zookeeper"]
-rest = 0.03615
+rest = 0.03528
 rest_per_ingest_process = 0.0
 work = 0.0
 ack_s = 0.000648
-stall_scale = 0.6929
-batch = 0.001055
-batch_rate = 610.9
-batch_stretch = 4.236
-stall_exponent = 2.612
-measured = 2026-12-04
+stall_scale = 0.642
+batch = 0.0009915
+batch_rate = 590.7
+batch_stretch = 4.392
+stall_exponent = 2.711
+measured = 2026-12-05
+on = 0.01387
 
 [parts.stream-engines]
 services = ["spark-streaming", "spark-aggregations"]
 cpu_shares = 256
 rest = 0.03094
 work = 0.0
-stall_scale = 0.8099
-on = 0.903
-stall_exponent = 4.053
-measured = 2026-12-04
+stall_scale = 0.7952
+on = 0.9001
+stall_exponent = 4.168
+measured = 2026-12-05
 
 [parts.timescaledb]
 services = ["timescaledb"]
-rest = 0.02707
-work = 0.0001237
-stall_scale = 0.3064
-on = 0.03916
-stall_exponent = 4.213
-measured = 2026-12-04
+rest = 0.02711
+work = 0.0001267
+stall_scale = 0.3022
+on = 0.03934
+stall_exponent = 4.149
+measured = 2026-12-05
 
 [parts.alert-service-detector]
 services = ["alert-service-detector"]
 var = "ALERT_DETECTOR_WORKERS"
 per_process = 1.0
-rest = 0.04441
-on = 0.005413
-rest_per_process = 0.1348
+rest = 0.04457
+on = 0.005441
+rest_per_process = 0.1346
 connections_role = "alert_service_user"
 connections_first = 5
 connections_per_process = 2
-work = 0.0003429
-wait_s = 0.000165
-stall_scale = 0.2721
-batch = 0.001714
-batch_rate = 304.7
-batch_stretch = 1.401
-stall_exponent = 4.643
-stall_process_exponent = 0.6983
-measured = 2026-12-04
+work = 0.0003423
+wait_s = 0.0001364
+stall_scale = 0.2533
+batch = 0.001719
+batch_rate = 310.2
+batch_stretch = 1.421
+stall_exponent = 4.131
+stall_process_exponent = 0.7186
+measured = 2026-12-05
 
 [parts.rest-of-platform]
 services = []
-rest = 0.1744
-work = 0.0001386
-on = 0.08825
-stall_scale = 0.7949
-stall_exponent = 1.363
-measured = 2026-12-04
+rest = 0.1758
+work = 0.0001396
+on = 0.08738
+stall_scale = 0.7681
+stall_exponent = 1.347
+measured = 2026-12-05

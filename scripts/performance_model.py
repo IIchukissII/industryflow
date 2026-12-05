@@ -189,9 +189,11 @@ class State:
     stage_p95_ms: float = 0.0
     p95_ms: float = 0.0
     outside: float = 0.0
+    waiting_outside: float = 0.0         # readings the clients hold for the edge, offered again the next second
     connections: float = 0.0
     active_connections: float = 0.0
     pool: float = 0.0
+    in_use: float = 0.0                  # the clients' requests under way: on a connection or waiting for one
     handshakes: float = 0.0
     connections_refused: float = 0.0
     free_cores: float = 0.0
@@ -332,6 +334,14 @@ def edge_per_reading(model: dict, allot: dict, first: float = 1.0) -> float:
                                                        + new_retry_share(allot, model) * (1 - first)))
 
 
+def fleet_connections(model: dict, rate: float) -> float:
+    """The connections the fleet's clients can hold at ``rate``, each carrying one request at a time: a pooled
+    fleet's max_per_rate per reading/s, a device fleet's one per device."""
+    if pooled(model):
+        return float(model["pool"]["max_per_rate"]) * rate
+    return rate * float(model["ingest"]["reading_interval_s"])
+
+
 def pooled(model: dict) -> bool:
     """Whether the fleet's clients multiplex readings over pools of connections ([ingest] fleet = "pooled"),
     rather than each device keeping its own."""
@@ -340,16 +350,17 @@ def pooled(model: dict) -> bool:
 
 def pool(model: dict, rate: float, prev: "State | None") -> tuple[float, float]:
     """The connections in the clients' pools and the new ones opened this second (each a handshake at the
-    edge). A pool holds per_in_flight connections per reading in flight in the platform's stages the second
-    before (a backlog's wait and the edge's own queue excluded), at most max_per_rate per reading/s offered;
-    it grows at once and its connections close lifetime_s after they idle (the edge's keepalive included):
-    survivors e^(-1/lifetime_s)."""
+    edge). The clients' requests under way the second before, ``u``, need u + spread * u ** spread_exponent
+    connections (their peaks within the second), at most max_per_rate per reading/s offered (the clients'
+    own limit); a connection no request uses closes after lifetime_s idle (the edge's keepalive), one in use
+    stays open."""
     if not pooled(model) or prev is None:
         return 0.0, 0.0
     p = model["pool"]
-    staged = prev.admitted * (float(model["latency"]["mean_base_ms"]) + prev.stage_mean_ms) / 1000
-    need = min(float(p["max_per_rate"]) * rate, float(p["per_in_flight"]) * staged)
-    survive = prev.pool * math.exp(-TICK / float(p["lifetime_s"]))
+    u = prev.in_use
+    need = min(float(p["max_per_rate"]) * rate, u + float(p["spread"]) * u ** float(p["spread_exponent"]))
+    idle = max(0.0, prev.pool - u)
+    survive = prev.pool - idle * (1.0 - math.exp(-TICK / float(p["lifetime_s"])))
     held = max(need, survive)
     return held, held - survive
 
@@ -401,24 +412,38 @@ def step(model: dict, host: Host, allot: dict, rate: float, prev: State | None) 
     # other parts asked for the second before; past that, clients wait in the kernel's accept queue, outside
     # the platform. Of what it takes, what fits under the ingest path's bound is admitted, the rest refused.
     # In steady overload each refusal comes back as a retry: the first attempts are the readings taken less
-    # those refused.
+    # those refused. A reading the edge did not take waits outside it (ADR-0052 dec 3) and its device keeps it
+    # (dec 1), with no timeout: the second's offer is the rate and what waited outside.
     first = 1.0 - (prev.refused / prev.taken if prev and prev.taken > 0 else 0.0)
     # A pooled fleet's clients open connections as their readings in flight grow and as idle ones close:
     # each a handshake at the edge, before the readings it carries.
     s.pool, s.handshakes = pool(model, rate, prev)
     handshake_s = float(parts[edge].get("work_connection", 0.0)) * s.handshakes
     per_reading = edge_per_reading(model, allot, first)
+    offer = rate + (prev.waiting_outside / TICK if prev else 0.0)
+    # The clients send no more requests than their connections carry, each one at a time for the latency the
+    # second before (Little's law): past them a reading waits with its client, outside the platform.
+    latency_s = (prev.mean_ms if prev else 0.0) / 1000
+    sent = min(offer, fleet_connections(model, rate) / latency_s) if latency_s > 0 else offer
     if prev:
         asked = {k: prev.parts[k].asked for k in parts}
-        asked[edge] = (rate * per_reading + handshake_s) / host.speed
+        asked[edge] = (sent * per_reading + handshake_s) / host.speed
         e_cores = _water_fill(asked, {k: allot[k].weight for k in parts},
                               host.processors - outside(model, host))[edge]
     else:
         e_cores = float(host.processors)
     if allot[edge].cpu_limit is not None:
         e_cores = min(e_cores, allot[edge].cpu_limit)
-    taken = min(rate, max(0.0, e_cores * host.speed - handshake_s) / per_reading)
-    s.outside = rate - taken
+    # A new connection's handshake is done as the readings it carries are taken: the edge's processor goes to
+    # both in proportion, and the connections it did not open are still wanted the next second.
+    per_offered = per_reading + (handshake_s / sent if sent > 0 else 0.0)
+    taken = min(sent, e_cores * host.speed / per_offered) if per_offered > 0 else sent
+    if sent > 0 and taken < sent:
+        unopened = s.handshakes * (1.0 - taken / sent)
+        s.pool -= unopened
+        s.handshakes -= unopened
+        handshake_s = float(parts[edge].get("work_connection", 0.0)) * s.handshakes
+    s.outside = offer - taken
     s.taken = taken
     # The readings in flight are the backlog and those in the stages, each for its stage time: the bound
     # admits what keeps them within it, the second's service freeing places.
@@ -436,7 +461,7 @@ def step(model: dict, host: Host, allot: dict, rate: float, prev: State | None) 
         free_slots = max(0.0, allot[edge].connections - admitted * inside_s)
         refused = min(refused, free_slots / (float(lat["refusal_ms"]) / 1000))
         taken = admitted + refused
-        s.outside = rate - taken
+        s.outside = offer - taken
         s.taken = taken
     s.admitted, s.refused = admitted, refused
 
@@ -581,7 +606,11 @@ def step(model: dict, host: Host, allot: dict, rate: float, prev: State | None) 
             s.outside += s.refused - fits
             s.taken -= s.refused - fits
             s.refused = fits
+    s.waiting_outside = s.outside * TICK
     s.active_connections = (s.admitted * min(inside_ms, 1e6) + s.refused * float(lat["refusal_ms"])) / 1000
+    # The clients' requests under way: those the platform holds (its connections active, the edge's own queue
+    # excluded) and those waiting for the edge.
+    s.in_use = s.active_connections + s.waiting_outside
     s.connections = (max(s.active_connections, s.pool) if pooled(model)
                      else s.active_connections + held_connections(model, allot, s.taken))
     if allot[edge].connections is not None:
@@ -598,7 +627,8 @@ def mean_state(states: list[State]) -> State:
     n = len(states)
     m = State(rate=states[-1].rate)
     for f in ("admitted", "refused", "taken", "in_flight", "backlog", "stage_mean_ms", "inside_ms", "mean_ms",
-              "stage_p95_ms", "p95_ms", "outside", "connections", "active_connections", "pool", "handshakes",
+              "stage_p95_ms", "p95_ms", "outside", "waiting_outside", "connections", "active_connections", "pool",
+              "in_use", "handshakes",
               "connections_refused", "free_cores", "offered"):
         setattr(m, f, sum(getattr(x, f) for x in states) / n)
     for k, last in states[-1].parts.items():

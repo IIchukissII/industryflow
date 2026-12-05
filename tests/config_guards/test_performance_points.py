@@ -23,7 +23,9 @@ POINTS = tomllib.loads((ROOT / "deploy" / "performance-points.toml").read_text()
 PROCESSORS_RMS = {"fit": 0.06, "check": 0.12}
 VERDICTS = {"fit": 0.9, "check": 0.7}
 # The ingest p95 and mean, root mean square of the natural logarithm's error over a role's points the path served in
-# its stages (below LATENCY_SERVED_MS; past it the backlog's time, not the law, sets the p95).
+# its stages (below LATENCY_SERVED_MS; past it the backlog's time, not the law, sets the p95). A point the model does
+# not serve (its edge leaves readings outside) is judged by its verdict: its latency is the backlog's and its
+# connections the fleet's limit, not the laws these guards check.
 P95_LOG_RMS = {"fit": 0.3, "check": 1.0}
 MEAN_LOG_RMS = {"fit": 0.2, "check": 1.0}
 LATENCY_SERVED_MS = 2000
@@ -31,6 +33,16 @@ LATENCY_SERVED_MS = 2000
 WAIT_RMS = {"fit": 0.05, "check": 0.2}
 # The edge's established connections, root mean square of the natural logarithm's error over a role's points.
 CONNECTIONS_LOG_RMS = {"fit": 0.4, "check": 0.6}
+
+
+def served(last) -> bool:
+    """Whether the model's edge takes every reading offered at a point (none left outside)."""
+    return last.outside <= 1e-6 * max(last.rate, 1.0)
+
+
+def rms_of(errors: list, role: str) -> float:
+    assert errors, f"{role}: no point scored"
+    return math.sqrt(sum(e * e for e in errors) / len(errors))
 
 
 def predict(pt: dict):
@@ -86,17 +98,18 @@ def test_the_ingest_p95_is_predicted(predicted, role):
     rows = [(pt, last) for pt, _, last in predicted
             if pt["role"] == role and pt.get("p95_ms", math.inf) < LATENCY_SERVED_MS]
     errors = [math.log(max(last.p95_ms, 1.0)) - math.log(pt["p95_ms"])
-              for pt, last in rows if math.isfinite(last.p95_ms)]
-    rms = math.sqrt(sum(e * e for e in errors) / len(errors))
+              for pt, last in rows if served(last)]
+    rms = rms_of(errors, role)
     assert rms <= P95_LOG_RMS[role], f"{role}: {rms:.3f} ({len(rows) - len(errors)} not served in the model)"
 
 
 @pytest.mark.parametrize("role", ["fit", "check"])
 def test_the_ingest_mean_is_predicted(predicted, role):
+    rows = [(pt, last) for pt, _, last in predicted if pt["role"] == role and "mean_ms" in pt]
     errors = [math.log(max(last.mean_ms, 1.0)) - math.log(pt["mean_ms"])
-              for pt, _, last in predicted if pt["role"] == role and "mean_ms" in pt]
-    rms = math.sqrt(sum(e * e for e in errors) / len(errors))
-    assert rms <= MEAN_LOG_RMS[role], f"{role}: {rms:.3f}"
+              for pt, last in rows if served(last)]
+    rms = rms_of(errors, role)
+    assert rms <= MEAN_LOG_RMS[role], f"{role}: {rms:.3f} ({len(rows) - len(errors)} not served in the model)"
 
 
 @pytest.mark.parametrize("role", ["fit", "check"])
@@ -109,7 +122,8 @@ def test_each_parts_processor_wait_is_predicted(predicted, role):
 
 @pytest.mark.parametrize("role", ["fit", "check"])
 def test_the_edges_connections_are_predicted(predicted, role):
+    rows = [(pt, last) for pt, _, last in predicted if pt["role"] == role and pt.get("connections")]
     errors = [math.log(max(last.connections, 1.0)) - math.log(pt["connections"])
-              for pt, _, last in predicted if pt["role"] == role and pt.get("connections")]
-    rms = math.sqrt(sum(e * e for e in errors) / len(errors))
-    assert rms <= CONNECTIONS_LOG_RMS[role], f"{role}: {rms:.3f}"
+              for pt, last in rows if served(last)]
+    rms = rms_of(errors, role)
+    assert rms <= CONNECTIONS_LOG_RMS[role], f"{role}: {rms:.3f} ({len(rows) - len(errors)} not served in the model)"

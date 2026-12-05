@@ -299,18 +299,33 @@ def test_the_alert_worker_s_pools_are_the_model_s():
     assert first + other * (int(detector["processes_max"]) - 1) <= limit
 
 
-def test_a_pooled_fleet_opens_connections_as_its_readings_in_flight_grow_and_idle_ones_close():
+def test_a_pooled_fleet_opens_connections_for_its_requests_and_only_idle_ones_close():
     m = model()
-    m["pool"] = {"per_in_flight": 2.0, "lifetime_s": 4.0, "max_per_rate": 1.0}
-    prev = pm.State(rate=100.0, admitted=100.0, stage_mean_ms=0.0)
+    m["pool"] = {"spread": 2.0, "spread_exponent": 0.5, "lifetime_s": 4.0, "max_per_rate": 1.0}
+    prev = pm.State(rate=100.0, in_use=16.0)
     assert pm.pool(m, 100.0, prev) == (0.0, 0.0)                       # devices keep their own connection
     m["ingest"]["fleet"] = "pooled"
-    need = 2.0 * 100.0 * float(m["latency"]["mean_base_ms"]) / 1000
+    need = 16.0 + 2.0 * 16.0 ** 0.5
     assert pm.pool(m, 100.0, prev) == pytest.approx((need, need))      # grows at once: each a handshake
     prev.pool = need
-    held, opened = pm.pool(m, 100.0, prev)                             # steady: survivors e^(-1/4), the rest new
-    assert held == pytest.approx(need) and opened == pytest.approx(need * (1 - math.exp(-0.25)))
-    prev.pool, prev.admitted = 10 * need, 0.0
-    assert pm.pool(m, 100.0, prev) == pytest.approx((10 * need * math.exp(-0.25), 0.0))   # idle ones close
-    prev.admitted, prev.stage_mean_ms = 100.0, 1e6
+    churn = (need - 16.0) * (1 - math.exp(-0.25))                      # steady: in use stay, the peaks' reopen
+    assert pm.pool(m, 100.0, prev) == pytest.approx((need, churn))
+    prev.pool, prev.in_use = 10 * need, 16.0
+    idle = 10 * need - 16.0
+    assert pm.pool(m, 100.0, prev) == pytest.approx((10 * need - idle * (1 - math.exp(-0.25)), 0.0))  # idle close
+    prev.pool, prev.in_use = 0.0, 1e6
     assert pm.pool(m, 100.0, prev)[0] == pytest.approx(100.0)          # at most max_per_rate per reading/s
+
+
+def test_the_fleet_sends_no_more_than_its_connections_carry():
+    m = model()
+    host = pm.Host(4, 1.0)
+    allot = pm.allotment(m, {}, host)
+    prev = pm.step(m, host, allot, 100.0, None)
+    prev.mean_ms = 2000.0                                              # each request held for 2 s
+    s = pm.step(m, host, allot, 100.0, prev)
+    carried = pm.fleet_connections(m, 100.0) / 2.0
+    assert s.taken == pytest.approx(min(100.0, carried))
+    assert s.waiting_outside == pytest.approx(100.0 - s.taken)         # the rest waits with the clients
+    later = pm.step(m, host, allot, 100.0, s)
+    assert later.taken + later.waiting_outside == pytest.approx(100.0 + s.waiting_outside)  # offered again
