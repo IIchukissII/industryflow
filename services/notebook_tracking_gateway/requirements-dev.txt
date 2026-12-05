@@ -13,7 +13,7 @@ fastapi==0.165.0
 # fastapi's telemetry calls opentelemetry's get_logger with the 1.45 signature; 1.46 changed it and
 # every request 500s. Bump with fastapi.
 opentelemetry-api==1.45.3
-httpx==0.28.1
+httpx==0.29.0
 # admission.py parses the artifact manifest (safe_load only). Mirrors requirements.txt.
 PyYAML==6.0.4
 # The contract's real Lua deciding a race between two commits on one upload handle
