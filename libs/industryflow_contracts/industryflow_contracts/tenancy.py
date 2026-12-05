@@ -139,7 +139,7 @@ def latest_reading_prefix(company_id) -> str:
 
 
 def feature_reading_prefix(company_id) -> str:
-    """The tenant's key prefix for the alert worker's recent readings in the shared store,
+    """The tenant's key prefix for the alert worker's latest readings in the shared store,
     ``features:<uuid>:``, followed by equipment and sensor name."""
     return f"features:{canonical_company_id(company_id)}:"
 

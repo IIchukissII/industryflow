@@ -117,11 +117,7 @@ class AlertService:
         # Initialize Feature Store. Fail now if Redis is unreachable: running on with the ML
         # rules reading an empty snapshot would look healthy and never raise an ML alert.
         logger.info("Initializing Feature Store...")
-        self.feature_store = FeatureStore(
-            redis_url=config.REDIS_URL,
-            max_window=100,
-            ttl_seconds=3600
-        )
+        self.feature_store = FeatureStore(redis_url=config.REDIS_URL, ttl_seconds=3600)
         await self.feature_store.ping()
         logger.info("Feature Store initialized")
 
