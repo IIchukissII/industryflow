@@ -7,7 +7,7 @@
 -r requirements.txt
 
 pytest==9.2.0
-httpx==0.28.1
+httpx==0.29.0
 # The shared quota count in memory for the request-path tests (main.quota_store), with Lua for its
 # counting script.
 fakeredis==2.41.0
