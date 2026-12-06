@@ -23,7 +23,8 @@
 #
 # Every letter, from either producer, is one JSON envelope: original (the message text), reason,
 # consumer, topic, partition, offset. Replay is safe to repeat: the consumers of the source topic
-# are idempotent (ADR-0005 dec 6, ADR-0006 dec 3). It does not remove letters; a topic only grows.
+# are idempotent (ADR-0005 dec 6, ADR-0006 dec 3). It does not remove letters; the broker does, past its
+# retention (KAFKA_LOG_RETENTION_HOURS), as from every topic.
 set -eu
 
 BOOTSTRAP="${BOOTSTRAP:-localhost:9092}"
