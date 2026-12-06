@@ -15,8 +15,8 @@ import re
 import tomllib
 
 import pytest
-from _repo import ROOT, helm_template, load_yaml
-from test_helm_secret_scoping import ALL_ON
+from _repo import ALL_ON, ROOT, helm_template, load_yaml
+from industryflow_contracts import tenant_status
 
 KINDS = {"service", "store", "broker", "one-shot", "scheduled", "image"}
 RUNNING = {"service", "store", "broker"}
@@ -110,9 +110,17 @@ def test_the_model_is_well_formed(model, parts):
                      if parts.get(q, {}).get("kind") != "store"]
         problems += [f"{name}: after names {q!r}, which is not a one-shot" for q in p.get("after", [])
                      if parts.get(q, {}).get("kind") != "one-shot"]
-    for s in streams:
+    for s, stream in model["streams"].items():
+        if set(stream) - {"topic", "outside"} or set(stream["topic"]) != {"var", "default"}:
+            problems.append(f"stream {s!r}: a topic (var, default) and at most an outside reader")
         if not any(s in p.get("writes", []) for p in parts.values()):
             problems.append(f"stream {s!r} has no writer")
+        readers = [n for n, p in parts.items() if s in p.get("reads", [])]
+        outside = stream.get("outside")
+        if bool(readers) == bool(outside):
+            problems.append(f"stream {s!r}: read by parts {readers} or by an outside tool {outside!r}, one of them")
+        if outside and not (ROOT / outside).is_file():
+            problems.append(f"stream {s!r}: its outside reader {outside} does not exist")
     assert not problems, "\n".join(problems)
 
 
@@ -225,3 +233,14 @@ def test_the_evaluation_names_every_unmeasured_running_part(parts):
     running = {n for n in _in_compose(parts) if parts[n]["kind"] in RUNNING}
     assert set(assumed) == {n for n in running if "measured" not in parts[n]}
     assert all(mib > 0 for mib in assumed.values())
+
+
+def test_the_topics_default_names_are_the_platforms(model):
+    """A stream's default topic is the one the platform falls back to: the example environment's, else the shared
+    contract's."""
+    streams = model["streams"]
+    assert streams["readings"]["topic"]["default"] == EXAMPLE["KAFKA_TOPIC_SENSOR_DATA"]
+    assert streams["reading-dead-letters"]["topic"]["default"] == EXAMPLE["KAFKA_TOPIC_SENSOR_DATA"] + ".dlq"
+    assert streams["tenant-status"]["topic"]["default"] == tenant_status.DEFAULT_TOPIC
+    guard = (ROOT / "services" / "spark_jobs" / "reading_guard.py").read_text()
+    assert f'DEFAULT_DLQ_TOPIC = "{streams["measurement-dead-letters"]["topic"]["default"]}"' in guard

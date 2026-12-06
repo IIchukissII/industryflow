@@ -6,8 +6,8 @@
 # tests/config_guards/test_system_model.py checks it both ways against docker-compose.yml, the chart, the resource
 # budget (deploy/host-memory.toml) and the performance model (deploy/performance-model.toml).
 #
-# [streams.<s>]  topic: its name, or the variable that names it (var, default); writers and readers are the parts
-#                that list it under writes and reads.
+# [streams.<s>]  topic: the variable that names it and its default; its writers and readers are the parts that list
+#                it under writes and reads; outside: the operator's tool that reads it, when no part does.
 # [parts.<p>]    kind: service (runs until stopped), store (holds the platform's data), broker (carries streams),
 #                one-shot (runs once per start or upgrade), scheduled (runs on a schedule), image (a session's image,
 #                built but never run by the deployment).
@@ -26,13 +26,15 @@
 topic = { var = "KAFKA_TOPIC_SENSOR_DATA", default = "sensor-data-raw" }
 
 [streams.reading-dead-letters]
-topic = { var = "KAFKA_TOPIC_DLQ", default = "<readings>.dlq" }
+topic = { var = "KAFKA_TOPIC_DLQ", default = "sensor-data-raw.dlq" }
+outside = "scripts/dead-letters.sh"
 
 [streams.measurement-dead-letters]
 topic = { var = "KAFKA_TOPIC_MEASUREMENTS_DLQ", default = "sensor-data-raw.measurements.dlq" }
+outside = "scripts/dead-letters.sh"
 
 [streams.tenant-status]
-topic = { default = "tenant-status" }
+topic = { var = "KAFKA_TOPIC_TENANT_STATUS", default = "tenant-status" }
 
 # ── stores and the broker ────────────────────────────────────────────────────────────────────────────────────────
 
