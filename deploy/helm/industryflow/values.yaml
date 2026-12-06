@@ -117,7 +117,7 @@ apps:
     # Its uvicorn worker count, of its measured processor time (measuredResources.processes, ADR-0050 dec 9).
     processEnv: [API_GATEWAY_WORKERS]
     # Secret keys this workload receives (its own scoped Secret — not the whole bundle).
-    secretKeys: [API_GATEWAY_DB_PASSWORD, JWT_SECRET_KEY]
+    secretKeys: [API_GATEWAY_DB_PASSWORD, JWT_SECRET_KEY, PLATFORM_ADMIN_PASSWORD]
     # Exposes Prometheus metrics at /metrics → a ServiceMonitor is generated for it.
     metrics: true
     replicas: 2
@@ -671,8 +671,7 @@ config:
   # How old a storage measurement may be and still hold, in seconds; empty: 10800 (three hourly runs).
   TENANT_USAGE_STALE_SECONDS: ""
   # The first-run superuser's address and tenant, on a platform with no account (ADR-0004 dec 11).
-  # Empty: admin@example.com in a tenant named Default. Its password is the published default,
-  # which the account must change before anything else.
+  # Empty: admin@example.com in a tenant named Default. Its password is secrets.data.PLATFORM_ADMIN_PASSWORD.
   PLATFORM_ADMIN_EMAIL: ""
   PLATFORM_ADMIN_TENANT: ""
   ENVIRONMENT: production
@@ -739,6 +738,10 @@ secrets:
   data:
     DB_USER: postgres
     DB_PASSWORD: "CHANGE_ME"
+    # The first-run superuser's password (ADR-0004 dec 11), set by the deployment: behind an Ingress
+    # the published default would let whoever signs in first take the platform. Read only while the
+    # platform has no account.
+    PLATFORM_ADMIN_PASSWORD: "CHANGE_ME"
     # Per-service least-privilege role passwords. 00-create-roles.sh sets each one on every
     # application of that script to api_gateway_user / spark_streaming_user / alert_service_user /
     # ml_service_user / mlflow_user (ADR-0003). Each service connects as its own role via
