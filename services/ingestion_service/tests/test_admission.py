@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""The ingest path's bound on the readings it holds at once (ADR-0052 dec 1, 2, 4).
+"""The ingest path's bound on the readings it holds at once (ADR-0052 dec 1, 2, 4; ADR-0054 dec 1).
 
 A device write beyond the process's share is refused at once with 503 and a Retry-After, counted apart
 from the tenants' caps, and never queued; the paths that are not the device write answer whatever the
@@ -107,3 +107,34 @@ def test_a_missing_or_unusable_retry_interval_stops_the_service(monkeypatch, val
     monkeypatch.setenv("INGESTION_RETRY_AFTER_SECONDS", value)
     with pytest.raises(RuntimeError, match="INGESTION_RETRY_AFTER_SECONDS"):
         config.Settings()
+
+
+def test_the_readings_in_flight_and_the_bound_are_metrics():
+    async def run():
+        release, entered = asyncio.Event(), []
+        app = admission.Admission(_held_app(release, entered), share=3, retry_after=1)
+        assert admission.BOUND._value.get() == 3
+        before = admission.IN_FLIGHT._value.get()
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://edge") as client:
+            held = [asyncio.create_task(client.post("/ingest", content=b"{}")) for _ in range(2)]
+            await _until(lambda: len(entered) == 2)
+            assert admission.IN_FLIGHT._value.get() == before + 2
+            release.set()
+            await asyncio.gather(*held)
+        assert admission.IN_FLIGHT._value.get() == before
+    asyncio.run(run())
+
+
+def test_a_dead_processs_live_gauges_are_forgotten(tmp_path, monkeypatch):
+    import subprocess
+    import sys
+
+    dead = subprocess.run([sys.executable, "-c", "import os; print(os.getpid())"], capture_output=True,
+                          text=True, check=True).stdout.strip()
+    (tmp_path / f"gauge_livesum_{dead}.db").write_bytes(b"")
+    (tmp_path / f"gauge_livesum_{os.getpid()}.db").write_bytes(b"")
+    (tmp_path / f"counter_{dead}.db").write_bytes(b"")
+    monkeypatch.setenv("PROMETHEUS_MULTIPROC_DIR", str(tmp_path))
+    admission.forget_dead_processes()
+    assert sorted(p.name for p in tmp_path.iterdir()) == [f"counter_{dead}.db", f"gauge_livesum_{os.getpid()}.db"]
