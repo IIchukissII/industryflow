@@ -18,11 +18,12 @@ the load, so a saturated process is still seen as alive and measured.
 The readings in flight and the bound are metrics, each summed over the live processes: states the
 running deployment's observer reads (ADR-0054 dec 1).
 """
+import contextlib
 import glob
 import json
 import os
 
-from prometheus_client import Counter, Gauge, multiprocess
+from prometheus_client import Counter, Gauge
 
 # The device write the bound holds; every other path answers whatever the load.
 BOUNDED = ("POST", "/ingest")
@@ -48,18 +49,20 @@ BOUND = Gauge(
 
 def forget_dead_processes() -> None:
     """Remove the live gauges' files of the processes that are gone: a worker that died leaves its files,
-    and the next to start clears them, so the sums count the live processes only."""
+    and the next to start clears them, so the sums count the live processes only. Never raises: two
+    workers starting together may clear the same files, and a worker's start must not fail on it."""
     path = os.environ.get("PROMETHEUS_MULTIPROC_DIR")
     if not path:
         return
     for f in glob.glob(os.path.join(path, "gauge_live*_*.db")):
-        pid = int(f.rsplit("_", 1)[1].removesuffix(".db"))
         try:
+            pid = int(f.rsplit("_", 1)[1].removesuffix(".db"))
             os.kill(pid, 0)
         except ProcessLookupError:
-            multiprocess.mark_process_dead(pid, path)
-        except PermissionError:
-            pass
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(f)
+        except (ValueError, OSError):
+            continue
 
 
 _BODY = json.dumps({"detail": "The ingest path is past its capacity; send the reading again later"}).encode()
@@ -79,6 +82,8 @@ class Admission:
         self.in_flight = 0
         forget_dead_processes()
         BOUND.set(share)
+        # A worker holds no reading when it starts; a file left by a dead process of the same id is not its own.
+        IN_FLIGHT.set(0)
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http" or (scope.get("method"), scope.get("path")) != BOUNDED:

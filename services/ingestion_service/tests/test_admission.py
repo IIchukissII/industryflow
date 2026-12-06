@@ -138,3 +138,29 @@ def test_a_dead_processs_live_gauges_are_forgotten(tmp_path, monkeypatch):
     monkeypatch.setenv("PROMETHEUS_MULTIPROC_DIR", str(tmp_path))
     admission.forget_dead_processes()
     assert sorted(p.name for p in tmp_path.iterdir()) == [f"counter_{dead}.db", f"gauge_livesum_{os.getpid()}.db"]
+
+
+def test_a_dead_processs_files_already_gone_do_not_stop_a_start(tmp_path, monkeypatch):
+    monkeypatch.setenv("PROMETHEUS_MULTIPROC_DIR", str(tmp_path))
+    (tmp_path / "gauge_livesum_notapid.db").write_bytes(b"")
+    calls = []
+    real = os.remove
+
+    def gone(path):
+        calls.append(path)
+        real(path)
+        raise FileNotFoundError(path)
+    monkeypatch.setattr(os, "remove", gone)
+    import subprocess
+    import sys
+    dead = subprocess.run([sys.executable, "-c", "import os; print(os.getpid())"], capture_output=True,
+                          text=True, check=True).stdout.strip()
+    (tmp_path / f"gauge_livesum_{dead}.db").write_bytes(b"")
+    admission.forget_dead_processes()
+    assert len(calls) == 1
+
+
+def test_a_starting_worker_holds_no_reading_in_flight():
+    admission.IN_FLIGHT.set(7)
+    admission.Admission(None, share=2, retry_after=1)
+    assert admission.IN_FLIGHT._value.get() == 0
