@@ -95,7 +95,7 @@ calls = ["kafka"]
 
 [parts.spark-streaming]
 kind = "service"
-helm = ["spark-streaming", "stream-engines-stop", "stream-engines-start"]
+helm = ["spark-streaming"]
 reads = ["readings"]
 writes = ["measurement-dead-letters"]
 stores = ["timescaledb", "minio"]
@@ -133,7 +133,7 @@ after = ["dashboards-key-init", "db-migrate"]
 [parts.frontend]
 kind = "service"
 helm = ["frontend"]
-calls = ["minio", "api-gateway", "ml-service-api", "notebook-sso", "notebook-tracking-gateway"]
+calls = ["minio", "grafana", "api-gateway", "ml-service-api", "notebook-sso", "notebook-tracking-gateway"]
 
 [parts.ml-service-api]
 kind = "service"
@@ -153,10 +153,9 @@ after = ["db-migrate", "minio-init"]
 
 [parts.notebook-hub]
 kind = "service"
-helm = ["notebook-hub", "notebook-proxy", "notebook-quota"]
+helm = ["notebook-hub", "notebook-proxy"]
 stores = ["timescaledb", "redis", "quota-redis"]
-calls = ["api-gateway", "notebook-sql-proxy"]
-hands_out = ["notebook-tracking-gateway", "notebook-cold-broker"]
+hands_out = ["api-gateway", "notebook-sql-proxy", "notebook-tracking-gateway", "notebook-cold-broker"]
 after = ["db-migrate"]
 
 [parts.notebook-sql-proxy]
@@ -198,6 +197,9 @@ helm_absent = "the hub's spawner starts the image per session"
 kind = "service"
 helm = []
 helm_absent = "a cluster's own monitoring (observability.serviceMonitors)"
+calls = ["alertmanager", "cadvisor", "node-exporter", "postgres-exporter", "redis-exporter", "api-gateway",
+         "ml-service-api", "ingestion-edge", "kafka-exporter", "spark-streaming", "spark-aggregations",
+         "alert-service-detector", "loki", "promtail"]
 
 [parts.alertmanager]
 kind = "service"
@@ -258,8 +260,25 @@ calls = ["prometheus", "loki", "alertmanager"]
 
 [parts.device-crl-refresh]
 kind = "service"
-helm = ["device-cert-check", "device-crl-check"]
+helm = ["device-crl-check"]
 after = ["device-ca-metrics-init"]
+
+# ── the chart's own jobs (no Compose service) ──────────────────────────────────────────────────────────────────
+
+[parts.stream-engines]
+compose = false
+kind = "one-shot"
+helm = ["stream-engines-stop", "stream-engines-start"]
+
+[parts.notebook-quota]
+compose = false
+kind = "scheduled"
+helm = ["notebook-quota"]
+
+[parts.device-cert-check]
+compose = false
+kind = "scheduled"
+helm = ["device-cert-check"]
 
 # ── one-shots before the services ────────────────────────────────────────────────────────────────────────────────
 

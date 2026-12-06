@@ -12,10 +12,13 @@ addresses, start order and topics Compose gives each service. A part added to on
 from __future__ import annotations
 
 import re
+import shutil
+import subprocess
 import tomllib
 
 import pytest
-from _repo import ALL_ON, ROOT, helm_template, load_yaml
+import yaml
+from _repo import ALL_ON, CHART, ROOT, load_yaml
 from industryflow_contracts import tenant_status
 
 KINDS = {"service", "store", "broker", "one-shot", "scheduled", "image"}
@@ -55,18 +58,22 @@ def _environment(service: dict) -> dict[str, str]:
     return {k: str(v) for k, v in env.items()}
 
 
-def _example_env() -> dict[str, str]:
+def _example_env() -> tuple[dict[str, str], dict[str, str]]:
+    """The example environment's values, and the values its commented settings would give."""
     lines = (ROOT / ".env.example").read_text().splitlines()
-    return dict(line.split("=", 1) for line in lines if "=" in line and not line.lstrip().startswith("#"))
+    set_ = dict(line.split("=", 1) for line in lines if "=" in line and not line.lstrip().startswith("#"))
+    optional = dict(m.groups() for line in lines if (m := re.match(r"#\s*([A-Z][A-Z0-9_]*)=(\S+)$", line)))
+    return set_, optional
 
 
-EXAMPLE = _example_env()
+EXAMPLE, EXAMPLE_COMMENTED = _example_env()
 
 
 def _expand(value: str) -> str:
     """A value with each `${VAR}`, `${VAR:-x}` or `${VAR:+x}` taken as the example environment's value, and each
     alternative `x` added after it as words of its own."""
     alternatives = re.findall(r"\$\{\w+:?[-+]([^}]*)\}", value)
+    alternatives += [EXAMPLE_COMMENTED[v] for v in re.findall(r"\$\{(\w+)", value) if v in EXAMPLE_COMMENTED]
     resolved = re.sub(r"\$\{(\w+)[^}]*\}", lambda m: EXAMPLE.get(m.group(1), ""), value)
     return " ".join([resolved, *alternatives])
 
@@ -130,23 +137,78 @@ def test_every_compose_service_is_a_part_and_every_part_a_service(parts, compose
         f"in the model as Compose services, not in Compose: {sorted(_in_compose(parts) - set(compose))}")
 
 
-def test_a_part_runs_as_its_kind_says(parts, compose):
+def test_a_part_runs_as_its_kind_says(parts, compose, chart):
+    """service, store, broker: Compose restarts it; one-shot and scheduled: it runs and ends, the chart never runs a
+    one-shot on a schedule and runs a chart-only scheduled part as a CronJob; image: Compose builds it and starts
+    nothing in it; store: a part holds data in it; broker: a part on a stream calls it."""
     wrong = []
-    for name in _in_compose(parts) & set(compose):
-        runs = compose[name].get("restart") == "unless-stopped"
-        if runs != (parts[name]["kind"] in RUNNING):
-            wrong.append(f"{name}: kind {parts[name]['kind']}, Compose restart {compose[name].get('restart')!r}")
+    for name, p in parts.items():
+        kind, kinds = p["kind"], {k for w in p["helm"] for k, _ in chart.get(w, ())}
+        if p.get("compose", True):
+            c = compose[name]
+            if (c.get("restart") == "unless-stopped") != (kind in RUNNING):
+                wrong.append(f"{name}: kind {kind}, Compose restart {c.get('restart')!r}")
+            if (kind == "image") != (c.get("command") == ["true"]):
+                wrong.append(f"{name}: kind {kind}, Compose command {c.get('command')!r}")
+        elif kind == "scheduled" and "CronJob" not in kinds:
+            wrong.append(f"{name}: scheduled, no CronJob in the chart")
+        if kind == "one-shot" and "CronJob" in kinds:
+            wrong.append(f"{name}: a one-shot the chart runs as a CronJob")
+        if kind == "scheduled" and kinds and "CronJob" not in kinds:
+            wrong.append(f"{name}: scheduled, the chart runs it as {sorted(kinds)}")
+        if kind == "store" and not any(name in q.get("stores", []) for q in parts.values()):
+            wrong.append(f"{name}: a store no part holds data in")
+        if kind == "broker" and not any(name in q.get("calls", []) for q in parts.values()
+                                        if q.get("reads") or q.get("writes") or q.get("creates")):
+            wrong.append(f"{name}: a broker no part on a stream calls")
     assert not wrong, "\n".join(wrong)
 
 
-def test_the_charts_workloads_are_the_models(parts):
-    rendered = {d["metadata"]["labels"]["app.kubernetes.io/name"]
-                for d in helm_template(*ALL_ON) if d.get("kind") in WORKLOADS}
+def _chart_workloads() -> dict[str, tuple[str, str]]:
+    """Each rendered workload's name (app.kubernetes.io/name): its kind and the template it renders from."""
+    out = subprocess.run([shutil.which("helm") or "helm", "template", "if", str(CHART), "--set",
+                          "secrets.failOnPlaceholders=false", *ALL_ON], check=True, capture_output=True, text=True).stdout
+    found = {}
+    for chunk in out.split("\n---"):
+        source = re.search(r"^# Source: (\S+)", chunk, re.M)
+        doc = yaml.safe_load(chunk)
+        if doc and doc.get("kind") in WORKLOADS:
+            name = doc["metadata"]["labels"]["app.kubernetes.io/name"]
+            found.setdefault(name, set()).add((doc["kind"], source.group(1) if source else ""))
+    return found
+
+
+@pytest.fixture(scope="module")
+def chart() -> dict[str, set[tuple[str, str]]]:
+    return _chart_workloads()
+
+
+def test_the_charts_workloads_are_the_models(parts, chart):
     held = [w for p in parts.values() for w in p["helm"]]
     assert len(held) == len(set(held)), f"a workload held by two parts: {sorted({w for w in held if held.count(w) > 1})}"
-    assert rendered == set(held), (
-        f"in the chart, not in the model: {sorted(rendered - set(held))}; "
-        f"in the model, not in the chart: {sorted(set(held) - rendered)}")
+    assert set(chart) == set(held), (
+        f"in the chart, not in the model: {sorted(set(chart) - set(held))}; "
+        f"in the model, not in the chart: {sorted(set(held) - set(chart))}")
+
+
+def test_a_workload_belongs_to_the_part_it_renders_with(parts, chart):
+    """A workload named as a part is that part's; every other workload of a part renders from the template of the
+    part's own workload, or, for a part with none, all of its workloads from one template."""
+    wrong = []
+    for name, p in parts.items():
+        wrong += [f"{w} is named as the part {w}, and the model gives it to {name}" for w in p["helm"]
+                  if w in parts and w != name]
+        if not p["helm"]:
+            continue
+        files = {w: {src for _, src in chart.get(w, ())} for w in p["helm"]}
+        every = set().union(*files.values())
+        home = files[name] if name in files else every if len(every) == 1 else None
+        if not home:
+            wrong.append(f"{name}: its workloads {p['helm']} render from several templates and none is named {name}")
+            continue
+        wrong += [f"{name}: {w} renders from {sorted(f)}, not from its part's {sorted(home)}"
+                  for w, f in files.items() if not f <= home]
+    assert not wrong, "\n".join(wrong)
 
 
 def test_the_budget_holds_every_running_part(parts):
@@ -167,26 +229,45 @@ def test_measured_parts_are_the_performance_models(parts):
 
 
 def test_compose_start_order_is_the_models(parts, compose):
-    """A service's depends_on is an interface or a one-shot it waits for, and every one-shot the model says a part
-    waits for is in its depends_on."""
+    """A service's depends_on is an interface (a call, a store or an address it hands out) or a one-shot it waits
+    for, and every one-shot the model says a part waits for is in its depends_on."""
     wrong = []
     for name in _in_compose(parts) & set(compose):
         p, depends = parts[name], set(compose[name].get("depends_on") or {})
-        known = set(p.get("calls", [])) | set(p.get("stores", [])) | set(p.get("after", []))
+        known = (set(p.get("calls", [])) | set(p.get("stores", [])) | set(p.get("after", []))
+                 | set(p.get("hands_out", [])))
         wrong += [f"{name} waits for {d}, which the model does not join it to" for d in sorted(depends - known)]
         wrong += [f"{name}: the model has it after {a}, Compose does not wait for it"
                   for a in sorted(set(p.get("after", [])) - depends)]
     assert not wrong, "\n".join(wrong)
 
 
+def _hosts(urls) -> set[str]:
+    return {re.sub(r"^\w+://", "", u).split("/")[0].split(":")[0] for u in urls}
+
+
+def _config_addresses() -> dict[str, set[str]]:
+    """The addresses a service's mounted configuration gives it, for the services whose addresses live there."""
+    prom = load_yaml("infrastructure/prometheus/prometheus.yml")
+    targets = {t for job in prom["scrape_configs"] for sc in job.get("static_configs", []) for t in sc["targets"]}
+    targets |= {t for a in prom["alerting"]["alertmanagers"] for sc in a["static_configs"] for t in sc["targets"]}
+    sources = load_yaml("infrastructure/grafana/provisioning/datasources.yml")["datasources"]
+    return {"prometheus": _hosts(targets) - {"localhost"},
+            "grafana": _hosts(s["url"] for s in sources if "url" in s)}
+
+
+CONFIG_ADDRESSES = _config_addresses()
+
+
 def test_every_address_compose_gives_is_an_interface(parts, compose):
-    """A service given another's address calls it, stores in it or hands it out; and a part the model says it
-    calls or stores in, Compose gives it the address of or starts it after."""
+    """A service given another's address, in its Compose environment (with the example environment's values, set
+    or commented) or its mounted configuration, calls it, stores in it or hands it out; and a part the model says
+    it calls or stores in, it is given the address of or starts after."""
     names = set(compose)
     wrong = []
     for name in _in_compose(parts) & names:
         p = parts[name]
-        given = _addresses(compose[name], names - {name})
+        given = _addresses(compose[name], names - {name}) | CONFIG_ADDRESSES.get(name, set())
         joined = set(p.get("calls", [])) | set(p.get("stores", []))
         known = joined | set(p.get("hands_out", [])) | set(p.get("after", []))
         wrong += [f"{name} is given the address of {a}, which the model does not join it to"
@@ -229,10 +310,10 @@ def test_the_evaluation_names_every_unmeasured_running_part(parts):
     host_memory = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(host_memory)
     need = _toml("deploy/host-memory.toml")
-    assumed = host_memory.unmeasured(need, None)
+    assumed, unknown = host_memory.unmeasured(need, None)
     running = {n for n in _in_compose(parts) if parts[n]["kind"] in RUNNING}
     assert set(assumed) == {n for n in running if "measured" not in parts[n]}
-    assert all(mib > 0 for mib in assumed.values())
+    assert unknown == []
 
 
 def test_the_topics_default_names_are_the_platforms(model):
@@ -244,3 +325,52 @@ def test_the_topics_default_names_are_the_platforms(model):
     assert streams["tenant-status"]["topic"]["default"] == tenant_status.DEFAULT_TOPIC
     guard = (ROOT / "services" / "spark_jobs" / "reading_guard.py").read_text()
     assert f'DEFAULT_DLQ_TOPIC = "{streams["measurement-dead-letters"]["topic"]["default"]}"' in guard
+
+
+def test_prometheus_and_grafana_call_what_their_configs_name(parts):
+    """Prometheus scrapes and alerts the parts its configuration names, Grafana reads the sources its
+    provisioning names: each exactly the model's calls."""
+    for name, hosts in CONFIG_ADDRESSES.items():
+        assert hosts == set(parts[name].get("calls", [])), name
+
+
+def _code_dir(name: str, compose: dict) -> str | None:
+    """The directory of a Compose service's code: its build context, or that of the service that builds its
+    image."""
+    def context(c):
+        b = c.get("build")
+        return (b.get("context") if isinstance(b, dict) else b) if b else None
+    c = compose[name]
+    if context(c):
+        return context(c)
+    image = c.get("image")
+    for other in compose.values():
+        if image and other.get("image") == image and context(other):
+            return context(other)
+    return None
+
+
+def test_a_streams_variable_is_the_codes_and_a_part_on_it_names_it(model, parts, compose):
+    """Each stream's variable is one the platform's code reads; a part on a stream whose code is in the
+    repository names the stream's variable or its default topic there."""
+    code = {p: (ROOT / d).resolve() for p in parts if parts[p].get("compose", True)
+            if (d := _code_dir(p, compose)) and (ROOT / d).is_dir()}
+    texts = {}
+
+    def text(d):
+        if d not in texts:
+            texts[d] = "\n".join(f.read_text() for f in d.rglob("*.py") if "tests" not in f.parts)
+        return texts[d]
+
+    everywhere = "\n".join(text((ROOT / d)) for d in ("services", "libs"))
+    wrong = []
+    for stream, s in model["streams"].items():
+        var, default = s["topic"]["var"], s["topic"]["default"]
+        if not re.search(rf"""getenv\(\s*["']{var}["']|environ(?:\.get)?[\[(]\s*["']{var}["']""", everywhere):
+            wrong.append(f"stream {stream}: no code reads {var}")
+        for name, p in parts.items():
+            if name in code and stream in p.get("reads", []) + p.get("writes", []) + p.get("creates", []):
+                if var not in text(code[name]) and default not in text(code[name]):
+                    wrong.append(f"{name} is on {stream}, and its code ({code[name].relative_to(ROOT)}) names "
+                                 f"neither {var} nor {default}")
+    assert not wrong, "\n".join(wrong)

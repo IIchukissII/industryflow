@@ -144,17 +144,14 @@ def running(need: dict, profiles: set[str] | None) -> dict:
     return {**need, "services": services}
 
 
-def unmeasured(need: dict, profiles: set[str] | None) -> dict[str, int]:
-    """The running services the performance model does not measure (ADR-0053 dec 3), each with its memory limit:
-    their memory is their measured need, their processors and wait the model's rest-of-platform fit, an
-    assumption. ``ValueError`` for a running service the system model does not hold."""
+def unmeasured(need: dict, profiles: set[str] | None) -> tuple[list[str], list[str]]:
+    """The running services the performance model does not measure (ADR-0053 dec 3): their memory is their
+    measured need, their processors and wait the model's rest-of-platform fit, an assumption. And the running
+    services the system model does not hold, which tests/config_guards/test_system_model.py refuses."""
     parts = tomllib.loads(SYSTEM_MODEL.read_text())["parts"]
-    services = running(need, profiles)["services"]
-    missing = sorted(set(services) - set(parts))
-    if missing:
-        raise ValueError(f"{', '.join(missing)} not in the system model ({SYSTEM_MODEL.relative_to(ROOT)})")
-    return {n: math.ceil(_held(need, float(services[n]["resident_mib"])))
-            for n in sorted(services) if "measured" not in parts[n]}
+    services = sorted(running(need, profiles)["services"])
+    return ([n for n in services if n in parts and "measured" not in parts[n]],
+            [n for n in services if n not in parts])
 
 
 def compose_profiles(env: pathlib.Path) -> set[str]:
@@ -593,9 +590,13 @@ def main() -> int:
               + ("; EXTRAPOLATED beyond the resources the model was checked over" if extra else ""),
               file=sys.stderr)
         print("host-memory: front " + ", ".join(f"{q.sessions} sessions {q.rate}/s" for q in front), file=sys.stderr)
-        assumed = unmeasured(need, profiles)
-        print(f"host-memory: unmeasured {len(assumed)} parts, {sum(assumed.values())} MiB; their processors are "
+        assumed, unknown = unmeasured(need, profiles)
+        held = sum(int(values[limit_var(n)].removesuffix("m")) for n in assumed)
+        print(f"host-memory: unmeasured {len(assumed)} parts, memory limits {held} MiB; their processors are "
               f"assumed: {', '.join(assumed)}", file=sys.stderr)
+        if unknown:
+            print(f"host-memory: WARNING {', '.join(unknown)} not in the system model "
+                  f"({SYSTEM_MODEL.relative_to(ROOT)})", file=sys.stderr)
         if a.print:
             print("\n".join(f"{k}={v}" for k, v in values.items()))
         else:
