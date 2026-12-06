@@ -366,6 +366,13 @@ def test_the_ingest_bound_and_the_edge_come_from_the_evaluated_allotment():
     assert out["SPARK_CPU_SHARES"] == str(round(a["stream-engines"].weight / 2 * 1024)) == str(engines["cpu_shares"])
 
 
+def test_a_share_never_rounds_to_the_default():
+    """Docker reads cpu_shares 0 as unset, the default 1024: the lightest weight still writes at least 2."""
+    model = {"parts": {"p": {"services": ["a", "b"], "shares_var": "P_SHARES"}}}
+    light = type("A", (), {"weight": 0.0001})()
+    assert host_memory.processor_shares(model, {"p": light}) == {"P_SHARES": "2"}
+
+
 def test_the_chart_gives_a_pod_the_reference_deployments_allotment():
     """ADR-0052 dec 5: one evaluation for both deployments."""
     chart = host_memory.chart_resources(NEED)["admission"]

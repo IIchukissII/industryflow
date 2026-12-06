@@ -515,8 +515,9 @@ def write_chart(values: pathlib.Path, need: dict, env: pathlib.Path | None = Non
 
 def processor_shares(model: dict, allot: dict) -> dict[str, str]:
     """Each part that names a `shares_var`: its services' processor share, its weight in the allotment over its
-    services, in the kernel's units (1024 = one service's default)."""
-    return {p["shares_var"]: str(round(allot[name].weight / len(p["services"]) * 1024))
+    services, in the kernel's units (1024 = one service's default). At least 2, the least Docker takes: 0 would
+    read as unset, the default 1024, and make the lightest part as heavy as any."""
+    return {p["shares_var"]: str(max(2, round(allot[name].weight / len(p["services"]) * 1024)))
             for name, p in model["parts"].items() if "shares_var" in p}
 
 
