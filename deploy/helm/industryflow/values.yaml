@@ -378,7 +378,7 @@ infra:
     inCluster: true
     # Maintained third-party MinIO build (the upstream images were withdrawn). Non-root (65532),
     # distroless. Pinned by immutable digest; the tag is kept for readability.
-    image: cgr.dev/chainguard/minio:latest@sha256:37919418497f2f8ac6ef5c18760fcd01d1c8f2d17d36723fae0cb2fae67d8093
+    image: cgr.dev/chainguard/minio:latest@sha256:7cba7a29c46ea160cf4680fec4071732fb46837c2ef403bd322cd8ed8a7c2589
     apiPort: 9000
     consolePort: 9001
     storage: 20Gi
@@ -404,7 +404,7 @@ objectStore:
   buckets:
     sparkCheckpoint: spark-checkpoints
   # mc image for the bootstrap Job. The -dev variant carries the shell the script needs.
-  initImage: cgr.dev/chainguard/minio-client:latest-dev@sha256:7a8d02dbbb3ce5b3e46bacbd9558f8346fa262d913fd5bdb18f80da914b93d4d
+  initImage: cgr.dev/chainguard/minio-client:latest-dev@sha256:b66f46e21fbc0802d690cc858da5f4ee091432926a45cbf55ae830ea4c0ecad4
 
 # ---------------------------------------------------------------------------
 # Logical database backups (tier-1 DR) — a CronJob dumps each database to S3/MinIO
@@ -859,7 +859,7 @@ ingress:
       caCertWarnDays: 90
       # No successful check for this long raises the alert (two missed 6-hourly runs).
       alertAfterSeconds: 46800
-      image: alpine/openssl:3.5.9@sha256:9698e7956c08e713265da24c4587205beba3eaa6af2b319d73575d30a6ff033e
+      image: alpine/openssl:3.5.9@sha256:b5d60ce9b9a318fa4efda9b0cd2111fa1e536342072885e8e2ce37c40f653ed9
     # Fails, raising IndustryFlowDeviceCertExpiring (warning: one device, not the fleet), while a
     # device's newest unrevoked certificate is within warnDays of expiry: renewal is owed
     # (ADR-0007 dec 10). Reads issued.tsv and issued.tsv.sig from the device-CA Secret.
@@ -868,7 +868,7 @@ ingress:
       schedule: "47 */6 * * *"
       warnDays: 14
       alertAfterSeconds: 46800
-      image: alpine/openssl:3.5.9@sha256:9698e7956c08e713265da24c4587205beba3eaa6af2b319d73575d30a6ff033e
+      image: alpine/openssl:3.5.9@sha256:b5d60ce9b9a318fa4efda9b0cd2111fa1e536342072885e8e2ce37c40f653ed9
 
 # ---------------------------------------------------------------------------
 # NetworkPolicies: ingestion-service admits only the cluster TLS edge, the ingress controller's own

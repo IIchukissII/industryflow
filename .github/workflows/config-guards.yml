@@ -42,8 +42,8 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     env:
-      MINIO_IMAGE: cgr.dev/chainguard/minio:latest@sha256:37919418497f2f8ac6ef5c18760fcd01d1c8f2d17d36723fae0cb2fae67d8093
-      MC_IMAGE: cgr.dev/chainguard/minio-client:latest-dev@sha256:7a8d02dbbb3ce5b3e46bacbd9558f8346fa262d913fd5bdb18f80da914b93d4d
+      MINIO_IMAGE: cgr.dev/chainguard/minio:latest@sha256:7cba7a29c46ea160cf4680fec4071732fb46837c2ef403bd322cd8ed8a7c2589
+      MC_IMAGE: cgr.dev/chainguard/minio-client:latest-dev@sha256:b66f46e21fbc0802d690cc858da5f4ee091432926a45cbf55ae830ea4c0ecad4
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
