@@ -33,7 +33,7 @@ def test_cadvisor_collects_an_allowlist_of_metric_groups():
     assert not [a for a in args if a.startswith("--disable_metrics")], (
         "--disable_metrics replaces cAdvisor's default list and re-enables what it leaves out")
     allowed = [a.split("=", 1)[1].split(",") for a in args if a.startswith("--enable_metrics=")]
-    assert allowed == [["cpu", "memory", "network", "oom_event"]]
+    assert allowed == [["cpu", "memory", "network", "oom_event", "pressure"]]
 
 
 def test_grafana_loads_no_plugins_from_its_data_volume():
