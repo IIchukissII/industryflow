@@ -4,4 +4,4 @@
 
 # The end-to-end suite's runner image (tests/e2e/Dockerfile); pins as the services take them.
 pytest==9.2.0
-httpx==0.28.1
+httpx==0.29.0

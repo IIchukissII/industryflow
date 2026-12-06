@@ -11,7 +11,7 @@ fastapi==0.165.0
 # fastapi's telemetry calls opentelemetry's get_logger with the 1.45 signature; 1.46 changed it and
 # every request 500s. Bump with fastapi.
 opentelemetry-api==1.45.3
-uvicorn[standard]==0.54.0
+uvicorn[standard]==0.55.0
 pydantic==2.14.4
 
 # Database
@@ -25,7 +25,7 @@ python-multipart==0.0.34
 
 # MLflow integration
 mlflow==3.18.0
-boto3==1.44.11
+boto3==1.44.17
 
 # ML libraries for inference.
 #
