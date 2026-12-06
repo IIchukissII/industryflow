@@ -198,6 +198,21 @@ def test_faster_processors_carry_more():
     assert fast > slow
 
 
+def test_a_configuration_is_computed_once_since_its_states_read_no_host_memory():
+    """``configured`` computes a configuration once per model and processor set: the host's memory enters
+    only through the sessions a configuration leaves room for. A model changed is computed again."""
+    m = model()
+    small, large = pm.Host(2, 1.0, 1024, 0), pm.Host(2, 1.0, 1 << 20, 1 << 20)
+    for rate in (100, 900):
+        assert last(m, small, {"W": 2}, rate) == last(m, large, {"W": 2}, rate)
+    retry = pm.retry_intervals(m)[0]
+    keepalive = pm.keepalives(m, retry)[0]
+    once = pm.configured(m, small, {"W": 2}, keepalive, retry)
+    assert pm.configured(m, large, {"W": 2}, keepalive, retry) == once
+    heavier = model(parts__ingest__work=0.004)
+    assert pm.configured(heavier, small, {"W": 2}, keepalive, retry)[1][0] < once[1][0]
+
+
 def test_a_host_outside_the_checked_resources_is_an_extrapolation():
     assert pm.extrapolated(MODEL, pm.Host(8), 500)
     assert not pm.extrapolated(MODEL, pm.Host(4), 500)

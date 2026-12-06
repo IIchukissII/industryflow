@@ -862,6 +862,22 @@ def unsized(model: dict, host: Host, procs: dict, keepalive: float, retry: int) 
     return (base, *capacity(model, host, base))
 
 
+_CONFIGURED: dict = {}
+
+
+def configured(model: dict, host: Host, procs: dict, keepalive: float, retry: int) -> tuple[tuple, tuple]:
+    """A configuration's ``unsized`` allotments, rate and bound, and its ``sized_capacity``. The states read
+    the host's processors and their speed, never its memory: memory enters only through the sessions a
+    configuration leaves room for. So each configuration of a model on processors of one speed is computed
+    once, for every memory, swap and running part it is evaluated with."""
+    key = (json.dumps(model, sort_keys=True, default=str), host.processors, host.speed,
+           tuple(sorted(procs.items())), keepalive, retry)
+    if key not in _CONFIGURED:
+        start = unsized(model, host, procs, keepalive, retry)
+        _CONFIGURED[key] = (start, sized_capacity(model, host, procs, keepalive, retry, start=start))
+    return copy.deepcopy(_CONFIGURED[key])
+
+
 def sized_capacity(model: dict, host: Host, procs: dict, keepalive: float, retry: int,
                    rate: int | None = None, start: tuple | None = None) -> tuple[int, str, dict | None]:
     """The rate these process counts carry with the edge keeping connections ``keepalive`` seconds, once
@@ -905,8 +921,7 @@ def evaluate(model: dict, host: Host, sessions_for, objective: str = "rate") -> 
     for procs in candidates(model, host.processors):
         for retry in retry_intervals(model):
             for keepalive in keepalives(model, retry):
-                start = unsized(model, host, procs, keepalive, retry)
-                rate, why, sized = sized_capacity(model, host, procs, keepalive, retry, start=start)
+                start, (rate, why, sized) = configured(model, host, procs, keepalive, retry)
                 if rate <= 0:
                     continue
                 n = sessions_for(procs, sized)
@@ -974,8 +989,7 @@ def gradient(model: dict, host: Host, point: Evaluation, sessions_for=None) -> d
     procs, keepalive, retry = point.states["processes"], point.states["keepalive"], point.states["retry_after"]
 
     def rate(h: Host, p: dict) -> int:
-        start = unsized(model, h, p, keepalive, retry)
-        top, _, sized = sized_capacity(model, h, p, keepalive, retry, start=start)
+        start, (top, _, sized) = configured(model, h, p, keepalive, retry)
         if sessions_for is None or top <= 0 or sessions_for(p, sized, h) >= 1:
             return top
         return _fitting(model, h, p, keepalive, retry, top, lambda q, a: sessions_for(q, a, h), start)[0]
