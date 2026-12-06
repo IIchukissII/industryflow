@@ -361,6 +361,9 @@ def test_the_ingest_bound_and_the_edge_come_from_the_evaluated_allotment():
     # The edge's processor is a weight, never a limit.
     assert out["INGESTION_EDGE_CPU_SHARES"] == str(round(a[edge].weight * 1024))
     assert "INGESTION_EDGE_CPUS" not in out
+    # Spark's share is its weight in the allotment over its two services: the model's per-service share.
+    engines = model["parts"]["stream-engines"]
+    assert out["SPARK_CPU_SHARES"] == str(round(a["stream-engines"].weight / 2 * 1024)) == str(engines["cpu_shares"])
 
 
 def test_the_chart_gives_a_pod_the_reference_deployments_allotment():

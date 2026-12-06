@@ -101,12 +101,16 @@ def test_the_retry_interval_is_the_deployments():
     assert not re.search(r"^RETRY_AFTER_SECONDS\s*=", admission, re.M)
 
 
-def test_the_spark_shares_are_the_models():
+def test_every_processor_share_is_the_allotments():
+    """ADR-0053 dec 4: a service's processor share is written by the evaluation, never by hand: each part that
+    names a share variable gives it to all its services, Compose asks for exactly it, with no default."""
     import tomllib
     model = tomllib.loads((ROOT / "deploy" / "performance-model.toml").read_text())
-    compose = (ROOT / "docker-compose.yml").read_text()
-    shares = set(re.findall(r"cpu_shares: \$\{SPARK_CPU_SHARES:-(\d+)\}", compose))
-    assert shares == {str(model["parts"]["stream-engines"]["cpu_shares"])}
+    services = yaml.safe_load((ROOT / "docker-compose.yml").read_text())["services"]
+    weighted = {s: p["shares_var"] for p in model["parts"].values() if "shares_var" in p for s in p["services"]}
+    assert set(weighted.values()) >= {"INGESTION_EDGE_CPU_SHARES", "SPARK_CPU_SHARES"}
+    asked = {name: s["cpu_shares"] for name, s in services.items() if "cpu_shares" in s}
+    assert asked == {s: f"${{{v}:?run scripts/host-memory.py}}" for s, v in weighted.items()}
 
 
 def test_the_kernel_spreads_device_connections_over_the_workers():
