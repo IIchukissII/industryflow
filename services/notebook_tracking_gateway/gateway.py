@@ -693,7 +693,8 @@ def main() -> None:  # pragma: no cover - cluster-bound entry point
     quota_store = aioredis.from_url(os.environ["QUOTA_REDIS_URL"], socket_connect_timeout=0.5, socket_timeout=0.5)
     app = build_app(store, _HttpUpstream(), _S3Store(), bucket=bucket, operator_token=operator_token,
                     edge=audit.EdgePeers(os.environ.get("EDGE_PROXY_PEERS", "")), quota_store=quota_store)
-    uvicorn.run(app, host=os.environ.get("TRACKING_HOST", "0.0.0.0"), port=int(os.environ.get("TRACKING_PORT", "5050")))
+    uvicorn.run(app, host=os.environ.get("TRACKING_HOST", "0.0.0.0"), port=int(os.environ.get("TRACKING_PORT", "5050")),
+                lifespan="on")
 
 
 if __name__ == "__main__":  # pragma: no cover

@@ -168,7 +168,7 @@ def main() -> None:
             log.error("refusing to start: %s", problem)
         raise SystemExit(2)
     uvicorn.run(create_app(config), host="0.0.0.0", port=int(os.environ.get("OPS_AGENT_PORT", "8095")),
-                log_level="info", access_log=False)
+                log_level="info", access_log=False, lifespan="on")
 
 
 if __name__ == "__main__":
