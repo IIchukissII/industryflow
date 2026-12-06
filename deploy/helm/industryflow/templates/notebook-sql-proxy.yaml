@@ -7,11 +7,12 @@
 # database — enrolling its verifier through the `notebook_sql_proxy` role on first use), SET ROLEs
 # into the tenant's read-only role, and relays. The single-user egress NetworkPolicy
 # (networkpolicy.yaml) permits the kernel→proxy hop. One replica: cancellation keys are
-# process-local, so a kernel's CancelRequest must reach the replica holding its session.
+# process-local, so a kernel's CancelRequest must reach the replica holding its session
+# (ADR-0015 dec 9).
 {{- if .Values.notebookHub.enabled }}
 {{- $fullname := include "industryflow.fullname" . }}
 {{- $svc := printf "%s-notebook-sql-proxy" $fullname }}
-{{- /* One replica: cancellation keys are process-local. Each replica holds its part of the total of
+{{- /* One replica: cancellation keys are process-local (ADR-0015 dec 9). Each replica holds its part of the total of
      every tenant's SQL sessions, the total divided by this number (ADR-0049 dec 10). */}}
 {{- $replicas := 1 }}
 ---

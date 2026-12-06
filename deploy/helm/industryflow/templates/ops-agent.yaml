@@ -132,7 +132,7 @@ spec:
 ---
 # Only the operator's monitoring namespace reaches the receiver. The agent reaches DNS, that namespace,
 # HTTPS on public addresses (a hosted model API) and the operator's listed model endpoints; private
-# ranges, and so every platform service, are excluded (ADR-0046 dec 7).
+# ranges, and so every platform service, are excluded (ADR-0046 dec 7, 11).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

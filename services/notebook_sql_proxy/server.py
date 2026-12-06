@@ -380,7 +380,7 @@ class CancelRegistry:
     A kernel interrupts a query by opening a new connection and sending a CancelRequest quoting the
     BackendKeyData it was given. The proxy never shows the kernel the upstream's own key — it issues
     a pair of its own per session — so a cancel can only ever reach the session it was issued for,
-    and only through the proxy. Process-local: the deployment runs one proxy replica.
+    and only through the proxy. Process-local: the deployment runs one proxy replica (ADR-0015 dec 9).
     """
 
     def __init__(self, config: UpstreamConfig) -> None:
