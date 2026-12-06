@@ -1,0 +1,378 @@
+# SPDX-FileCopyrightText: 2026 The IndustryFlow contributors
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# The system model (ADR-0053): the platform's parts, the streams and stores between them, and where each runs.
+# tests/config_guards/test_system_model.py checks it both ways against docker-compose.yml, the chart, the resource
+# budget (deploy/host-memory.toml) and the performance model (deploy/performance-model.toml).
+#
+# [streams.<s>]  topic: its name, or the variable that names it (var, default); writers and readers are the parts
+#                that list it under writes and reads.
+# [parts.<p>]    kind: service (runs until stopped), store (holds the platform's data), broker (carries streams),
+#                one-shot (runs once per start or upgrade), scheduled (runs on a schedule), image (a session's image,
+#                built but never run by the deployment).
+#                compose: the part is the Compose service of its name (default true).
+#                helm: the chart's workloads (app.kubernetes.io/name) the part is; helm_absent: why the chart has
+#                none.
+#                reads, writes, creates: the streams it consumes, publishes and creates; stores: the stores it holds data in; calls:
+#                the parts it sends requests to; hands_out: parts whose address it gives to sessions or clients, which
+#                call them; after: the one-shots that must have run before it starts.
+#                measured: the performance model's part it is in; a part without one is unmeasured (ADR-0053 dec
+#                3): its resources are the budget's measured need, its processors and wait an assumption.
+
+# ── streams ──────────────────────────────────────────────────────────────────────────────────────────────────────
+
+[streams.readings]
+topic = { var = "KAFKA_TOPIC_SENSOR_DATA", default = "sensor-data-raw" }
+
+[streams.reading-dead-letters]
+topic = { var = "KAFKA_TOPIC_DLQ", default = "<readings>.dlq" }
+
+[streams.measurement-dead-letters]
+topic = { var = "KAFKA_TOPIC_MEASUREMENTS_DLQ", default = "sensor-data-raw.measurements.dlq" }
+
+[streams.tenant-status]
+topic = { default = "tenant-status" }
+
+# ── stores and the broker ────────────────────────────────────────────────────────────────────────────────────────
+
+[parts.timescaledb]
+kind = "store"
+helm = ["timescaledb"]
+after = ["db-cert-init"]
+measured = "timescaledb"
+
+[parts.redis]
+kind = "store"
+helm = ["redis"]
+
+[parts.quota-redis]
+kind = "store"
+helm = ["quota-redis"]
+
+[parts.minio]
+kind = "store"
+helm = ["minio"]
+after = ["minio-data-owner"]
+
+[parts.kafka]
+kind = "broker"
+helm = ["kafka"]
+calls = ["zookeeper"]
+measured = "kafka"
+
+[parts.zookeeper]
+kind = "service"
+helm = ["zookeeper"]
+measured = "kafka"
+
+# ── the ingest path ──────────────────────────────────────────────────────────────────────────────────────────────
+
+[parts.ingestion-edge]
+kind = "service"
+helm = []
+helm_absent = "a cluster's ingress controller terminates devices' TLS (ADR-0009)"
+calls = ["ingestion-service"]
+measured = "ingestion-edge"
+
+[parts.ingestion-service]
+kind = "service"
+helm = ["ingestion-service"]
+reads = ["tenant-status"]
+writes = ["readings"]
+stores = ["quota-redis"]
+calls = ["kafka"]
+after = ["topic-partitions"]
+measured = "ingestion-service"
+
+[parts.topic-partitions]
+kind = "one-shot"
+helm = ["topic-partitions", "ingest-pause", "ingest-resume"]
+creates = ["readings"]
+calls = ["kafka"]
+
+[parts.spark-streaming]
+kind = "service"
+helm = ["spark-streaming", "stream-engines-stop", "stream-engines-start"]
+reads = ["readings"]
+writes = ["measurement-dead-letters"]
+stores = ["timescaledb", "minio"]
+calls = ["kafka"]
+after = ["db-migrate", "minio-init"]
+measured = "stream-engines"
+
+[parts.spark-aggregations]
+kind = "service"
+helm = ["spark-aggregations"]
+reads = ["readings"]
+stores = ["timescaledb", "minio"]
+calls = ["kafka"]
+after = ["db-migrate", "minio-init"]
+measured = "stream-engines"
+
+[parts.alert-service-detector]
+kind = "service"
+helm = ["alert-service-detector"]
+reads = ["readings"]
+writes = ["reading-dead-letters", "tenant-status"]
+stores = ["timescaledb", "redis"]
+calls = ["kafka", "ml-service-api"]
+after = ["db-migrate", "topic-partitions"]
+measured = "alert-service-detector"
+
+# ── the services people and devices reach ────────────────────────────────────────────────────────────────────────
+
+[parts.api-gateway]
+kind = "service"
+helm = ["api-gateway"]
+stores = ["timescaledb", "redis", "quota-redis"]
+after = ["dashboards-key-init", "db-migrate"]
+
+[parts.frontend]
+kind = "service"
+helm = ["frontend"]
+calls = ["minio", "api-gateway", "ml-service-api", "notebook-sso", "notebook-tracking-gateway"]
+
+[parts.ml-service-api]
+kind = "service"
+helm = ["ml-service-api"]
+stores = ["timescaledb", "redis", "minio"]
+calls = ["mlflow"]
+hands_out = ["notebook-tracking-gateway"]
+after = ["db-migrate"]
+
+[parts.mlflow]
+kind = "service"
+helm = ["mlflow"]
+stores = ["timescaledb", "minio"]
+after = ["db-migrate", "minio-init"]
+
+# ── notebooks (profile notebooks; chart notebookHub.enabled) ─────────────────────────────────────────────────────
+
+[parts.notebook-hub]
+kind = "service"
+helm = ["notebook-hub", "notebook-proxy", "notebook-quota"]
+stores = ["timescaledb", "redis", "quota-redis"]
+calls = ["api-gateway", "notebook-sql-proxy"]
+hands_out = ["notebook-tracking-gateway", "notebook-cold-broker"]
+after = ["db-migrate"]
+
+[parts.notebook-sql-proxy]
+kind = "service"
+helm = ["notebook-sql-proxy"]
+stores = ["timescaledb", "redis", "quota-redis"]
+after = ["db-migrate"]
+
+[parts.notebook-tracking-gateway]
+kind = "service"
+helm = ["notebook-tracking-gateway"]
+stores = ["minio", "redis", "quota-redis"]
+calls = ["mlflow"]
+after = ["minio-init"]
+
+[parts.notebook-cold-broker]
+kind = "service"
+helm = ["notebook-cold-broker"]
+stores = ["minio", "redis"]
+
+[parts.notebook-sso]
+kind = "service"
+helm = ["notebook-sso"]
+calls = ["api-gateway", "notebook-hub"]
+
+[parts.notebook-authoring]
+kind = "image"
+helm = []
+helm_absent = "the hub's spawner starts the image per session"
+
+[parts.notebook-analytics]
+kind = "image"
+helm = []
+helm_absent = "the hub's spawner starts the image per session"
+
+# ── observability ────────────────────────────────────────────────────────────────────────────────────────────────
+
+[parts.prometheus]
+kind = "service"
+helm = []
+helm_absent = "a cluster's own monitoring (observability.serviceMonitors)"
+
+[parts.alertmanager]
+kind = "service"
+helm = []
+helm_absent = "a cluster's own monitoring (observability.prometheusRules)"
+
+[parts.grafana]
+kind = "service"
+helm = []
+helm_absent = "a cluster's own monitoring (observability.dashboards)"
+calls = ["prometheus", "loki"]
+after = ["dashboards-key-init"]
+
+[parts.loki]
+kind = "service"
+helm = []
+helm_absent = "a cluster's own log store"
+
+[parts.promtail]
+kind = "service"
+helm = []
+helm_absent = "a cluster's own log collection"
+calls = ["loki"]
+
+[parts.cadvisor]
+kind = "service"
+helm = []
+helm_absent = "the kubelet measures a cluster's containers"
+
+[parts.node-exporter]
+kind = "service"
+helm = []
+helm_absent = "a cluster's own node metrics"
+after = ["backup-metrics-init", "device-ca-metrics-init"]
+
+[parts.postgres-exporter]
+kind = "service"
+helm = ["postgres-exporter"]
+stores = ["timescaledb"]
+after = ["db-migrate"]
+
+[parts.redis-exporter]
+kind = "service"
+helm = ["redis-exporter"]
+stores = ["redis"]
+
+[parts.kafka-exporter]
+kind = "service"
+helm = ["kafka-exporter"]
+calls = ["kafka"]
+
+[parts.ops-agent]
+kind = "service"
+helm = ["ops-agent"]
+calls = ["prometheus", "loki", "alertmanager"]
+
+# ── device certificates ──────────────────────────────────────────────────────────────────────────────────────────
+
+[parts.device-crl-refresh]
+kind = "service"
+helm = ["device-cert-check", "device-crl-check"]
+after = ["device-ca-metrics-init"]
+
+# ── one-shots before the services ────────────────────────────────────────────────────────────────────────────────
+
+[parts.db-cert-init]
+kind = "one-shot"
+helm = []
+helm_absent = "the database's certificate is a Secret (tls.db.secretName)"
+
+[parts.db-migrate]
+kind = "one-shot"
+helm = ["db-migrate"]
+stores = ["timescaledb"]
+
+[parts.minio-data-owner]
+kind = "one-shot"
+helm = []
+helm_absent = "the chart's MinIO pod takes its volume's group by fsGroup"
+
+[parts.minio-init]
+kind = "one-shot"
+helm = ["minio-init"]
+stores = ["minio"]
+
+[parts.backup-metrics-init]
+kind = "one-shot"
+helm = []
+helm_absent = "a host directory's owner for node-exporter's text files; a cluster's jobs report to its monitoring"
+
+[parts.device-ca-metrics-init]
+kind = "one-shot"
+helm = []
+helm_absent = "a host directory's owner for node-exporter's text files; a cluster's jobs report to its monitoring"
+
+[parts.dashboards-key-init]
+kind = "one-shot"
+helm = []
+helm_absent = "the key signs the sign-on to Grafana, which the chart does not deploy"
+
+# ── scheduled jobs (Compose profiles; chart CronJobs) ────────────────────────────────────────────────────────────
+
+[parts.db-backup]
+kind = "scheduled"
+helm = ["db-backup"]
+stores = ["timescaledb", "minio"]
+
+[parts.restore-rehearsal-schema-ready]
+kind = "one-shot"
+helm = []
+helm_absent = "the chart's CronJob waits for the schema in an init container"
+stores = ["timescaledb"]
+
+[parts.restore-rehearsal]
+kind = "scheduled"
+helm = ["restore-rehearsal"]
+stores = ["timescaledb", "minio"]
+after = ["restore-rehearsal-schema-ready"]
+
+[parts.notebook-backup]
+kind = "scheduled"
+helm = []
+helm_absent = "the chart holds no backup of the notebook volumes"
+stores = ["minio"]
+
+[parts.notebook-rehearsal]
+kind = "scheduled"
+helm = []
+helm_absent = "the chart holds no backup of the notebook volumes"
+stores = ["minio"]
+
+[parts.cold-export-schema-ready]
+kind = "one-shot"
+helm = []
+helm_absent = "the chart's CronJob waits for the schema in an init container"
+stores = ["timescaledb"]
+
+[parts.cold-export]
+kind = "scheduled"
+helm = ["cold-export"]
+stores = ["timescaledb", "minio"]
+after = ["cold-export-schema-ready"]
+
+[parts.tenant-delete-schema-ready]
+kind = "one-shot"
+helm = []
+helm_absent = "the chart's CronJob waits for the schema in an init container"
+stores = ["timescaledb"]
+
+[parts.tenant-delete]
+kind = "scheduled"
+helm = ["tenant-delete"]
+stores = ["timescaledb", "minio", "redis"]
+calls = ["notebook-tracking-gateway"]
+after = ["tenant-delete-schema-ready"]
+
+[parts.tenant-usage-schema-ready]
+kind = "one-shot"
+helm = []
+helm_absent = "the chart's CronJob waits for the schema in an init container"
+stores = ["timescaledb"]
+
+[parts.tenant-usage]
+kind = "scheduled"
+helm = ["tenant-usage"]
+stores = ["timescaledb", "minio"]
+after = ["tenant-usage-schema-ready"]
+
+[parts.tracking-collect-schema-ready]
+kind = "one-shot"
+helm = []
+helm_absent = "the chart's CronJob waits for the schema in an init container"
+stores = ["timescaledb"]
+
+[parts.tracking-collect]
+kind = "scheduled"
+helm = ["tracking-collect"]
+stores = ["timescaledb"]
+calls = ["mlflow"]
+after = ["tracking-collect-schema-ready"]
