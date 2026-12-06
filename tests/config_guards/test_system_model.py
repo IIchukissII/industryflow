@@ -374,3 +374,31 @@ def test_a_streams_variable_is_the_codes_and_a_part_on_it_names_it(model, parts,
                     wrong.append(f"{name} is on {stream}, and its code ({code[name].relative_to(ROOT)}) names "
                                  f"neither {var} nor {default}")
     assert not wrong, "\n".join(wrong)
+
+
+def _query():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("system_model_query", ROOT / "scripts" / "system-model.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_a_parts_dependants_are_read_from_the_model(model):
+    """ADR-0053 dec 2: what a change to a part reaches is the model's answer, both ways: each part naming it
+    under a link, and each reader of a stream it writes, is a dependant, and nothing else is."""
+    q = _query()
+    parts = model["parts"]
+    for name, p in parts.items():
+        deps = q.direct(model, name)
+        for other, o in parts.items():
+            links = any(name in o.get(link, []) for link in q.LINKS)
+            reads = any(s in o.get("reads", []) for s in p.get("writes", []))
+            assert (other in deps) == ((links or reads) and other != name), (name, other)
+    kafka = q.direct(model, "kafka")
+    assert {"ingestion-service", "spark-streaming", "alert-service-detector"} <= set(kafka)
+    reached = q.reached(model, "ingestion-service")
+    assert reached["spark-streaming"][-1].startswith("<- spark-streaming (reads ")
+    assert "scripts/dead-letters.sh" in reached          # the dead letters' outside reader
+    with pytest.raises(KeyError):
+        q.direct(model, "no-such-part")
