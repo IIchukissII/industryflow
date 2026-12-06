@@ -2184,7 +2184,8 @@ networks:
     internal: true
   # The infrastructure agent's reach (ADR-0046 dec 7): the metrics store, the log store and the alert
   # router, which also delivers its webhook here. No platform service is on it. Not `internal`: the
-  # model endpoint may be a hosted API or a model server elsewhere on the operator's network.
+  # model endpoint may be a hosted API or a model server elsewhere on the operator's network
+  # (ADR-0046 dec 11).
   ops-agent:
     name: industryflow-ops-agent
     driver: bridge
