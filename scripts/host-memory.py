@@ -62,6 +62,7 @@ import performance_model  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 NEED = ROOT / "deploy" / "host-memory.toml"
+SYSTEM_MODEL = ROOT / "deploy" / "system-model.toml"
 BEGIN = "# >>> host memory budget (scripts/host-memory.py; do not edit) >>>"
 END = "# <<< host memory budget <<<"
 MIB = 1024 * 1024
@@ -141,6 +142,16 @@ def running(need: dict, profiles: set[str] | None) -> dict:
                          f"`docker compose --profile <job> run`, never with `up`")
     services = {n: s for n, s in need["services"].items() if s.get("profile", "") in profiles | {""}}
     return {**need, "services": services}
+
+
+def unmeasured(need: dict, profiles: set[str] | None) -> tuple[list[str], list[str]]:
+    """The running services the performance model does not measure (ADR-0053 dec 3): their memory is their
+    measured need, their processors and wait the model's rest-of-platform fit, an assumption. And the running
+    services the system model does not hold, which tests/config_guards/test_system_model.py refuses."""
+    parts = tomllib.loads(SYSTEM_MODEL.read_text())["parts"]
+    services = sorted(running(need, profiles)["services"])
+    return ([n for n in services if n in parts and "measured" not in parts[n]],
+            [n for n in services if n not in parts])
 
 
 def compose_profiles(env: pathlib.Path) -> set[str]:
@@ -579,6 +590,13 @@ def main() -> int:
               + ("; EXTRAPOLATED beyond the resources the model was checked over" if extra else ""),
               file=sys.stderr)
         print("host-memory: front " + ", ".join(f"{q.sessions} sessions {q.rate}/s" for q in front), file=sys.stderr)
+        assumed, unknown = unmeasured(need, profiles)
+        held = sum(int(values[limit_var(n)].removesuffix("m")) for n in assumed)
+        print(f"host-memory: unmeasured {len(assumed)} parts, memory limits {held} MiB; their processors are "
+              f"assumed: {', '.join(assumed)}", file=sys.stderr)
+        if unknown:
+            print(f"host-memory: WARNING {', '.join(unknown)} not in the system model "
+                  f"({SYSTEM_MODEL.relative_to(ROOT)})", file=sys.stderr)
         if a.print:
             print("\n".join(f"{k}={v}" for k, v in values.items()))
         else:

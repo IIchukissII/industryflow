@@ -16,20 +16,10 @@ import shutil
 import subprocess
 
 import pytest
-from _repo import CHART, helm_template
+from _repo import ALL_ON, CHART, helm_template
 
 EXISTING = "operator-secret"
 
-# Every optional plane that carries a credential, so every workload is in the render.
-ALL_ON = [
-    "--set", "notebookHub.enabled=true",
-    "--set", "ingress.mtls.enabled=true",
-    "--set", "observability.opsAgent.enabled=true",
-    "--set", "secrets.data.OPS_AGENT_WEBHOOK_SECRET=guard-only-webhook-secret-of-32-chars-or-more",
-    "--set", "observability.opsAgent.prometheusUrl=http://prometheus.monitoring:9090",
-    "--set", "observability.opsAgent.lokiUrl=http://loki.monitoring:3100",
-    "--set", "observability.opsAgent.alertmanagerUrl=http://alertmanager.monitoring:9093",
-]
 MODES = {
     "chart-secrets": ALL_ON,
     "existing-secret": [*ALL_ON, "--set", "secrets.create=false", "--set", f"secrets.existingSecret={EXISTING}"],

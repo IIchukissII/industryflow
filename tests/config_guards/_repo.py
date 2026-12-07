@@ -23,6 +23,17 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 CHART = ROOT / "deploy" / "helm" / "industryflow"
 
+# Every optional plane that carries a credential or a workload, so every workload is in the render.
+ALL_ON = [
+    "--set", "notebookHub.enabled=true",
+    "--set", "ingress.mtls.enabled=true",
+    "--set", "observability.opsAgent.enabled=true",
+    "--set", "secrets.data.OPS_AGENT_WEBHOOK_SECRET=guard-only-webhook-secret-of-32-chars-or-more",
+    "--set", "observability.opsAgent.prometheusUrl=http://prometheus.monitoring:9090",
+    "--set", "observability.opsAgent.lokiUrl=http://loki.monitoring:3100",
+    "--set", "observability.opsAgent.alertmanagerUrl=http://alertmanager.monitoring:9093",
+]
+
 
 def load_yaml(rel: str):
     return yaml.safe_load((ROOT / rel).read_text())
