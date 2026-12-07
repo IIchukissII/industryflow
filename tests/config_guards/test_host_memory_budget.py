@@ -321,6 +321,28 @@ def test_a_part_of_several_services_shares_its_states_growth_over_them():
         assert after[n] == pytest.approx(r + 100.0 * r / before)
 
 
+def test_a_state_without_a_count_per_service_is_refused():
+    """A part of several services holds no count per service, and a count past the measured one has nothing to
+    take without a part per process: both refused, naming the cause, never counted twice or guessed."""
+    model = host_memory.performance_model.load()
+    point, _ = host_memory.evaluate(NEED, model, LARGE_HOST_MIB, LARGE_SWAP_MIB, processors=CPUS, speed=1.0)
+    k, p = next((k, p) for k, p in model["parts"].items() if len(p["services"]) > 1)
+    need = copy.deepcopy(NEED)
+    need["services"][p["services"][0]]["processes"] = {"var": "X", "measured_processes": 1,
+                                                       "resident_per_process_mib": 10.0}
+    with pytest.raises(ValueError, match="no count per service"):
+        host_memory.state_need(need, model, point.allot)
+    k, p = next((k, p) for k, p in model["parts"].items()
+                if len(p["services"]) == 1 and NEED["services"].get(p["services"][0], {}).get("processes"))
+    need = copy.deepcopy(NEED)
+    procs = need["services"][p["services"][0]]["processes"]
+    del procs["resident_per_process_mib"]
+    allot = copy.deepcopy(point.allot)
+    allot[k].processes = int(procs["measured_processes"]) + 1
+    with pytest.raises(ValueError, match="no part per process"):
+        host_memory.state_need(need, model, allot)
+
+
 def test_the_pools_cgroup_follows_dockers_driver():
     """Under systemd a slice, which systemd nests by its name; under cgroupfs a path of its own."""
     assert host_memory.budget(NEED, LARGE_HOST_MIB, LARGE_SWAP_MIB, "systemd", processors=CPUS)["NOTEBOOK_CGROUP_PARENT"].endswith(".slice")

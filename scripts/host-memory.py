@@ -286,10 +286,19 @@ def state_need(need: dict, model: dict, allot: dict | None) -> dict:
             name = names[0]
             procs = services[name].get("processes")
             more = (allot[k].processes - int(procs["measured_processes"])) if procs else 0
+            if more and "resident_per_process_mib" not in procs:
+                raise ValueError(f"{name}: {allot[k].processes} processes, measured at "
+                                 f"{procs['measured_processes']}, and no part per process: measure it again "
+                                 f"(ADR-0050 dec 9)")
             per = float(procs["resident_per_process_mib"]) if more else 0.0
             services[name] = {**services[name], "resident_mib": allot[k].memory_state_mib - more * per}
             continue
-        # A part of several services: what its state adds to their measured need, shared by that need.
+        # A part of several services: what its state adds to their measured need, shared by that need. Its
+        # processes are not one service's, so a service of it run in processes has no count to take.
+        run = [n for n in names if services[n].get("processes")]
+        if run:
+            raise ValueError(f"part {k}: {', '.join(run)} run in processes, and the part holds several services: "
+                             f"its state has no count per service (ADR-0051 dec 7)")
         base = sum(float(services[n]["resident_mib"]) for n in names)
         grown = allot[k].memory_state_mib - base
         for n in names:
