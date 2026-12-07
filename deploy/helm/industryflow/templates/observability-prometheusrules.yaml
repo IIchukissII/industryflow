@@ -40,7 +40,7 @@ spec:
             severity: critical
           annotations:
             summary: "Device CRL or CA certificate is close to expiry"
-            description: "The device-crl-check job log names it. Refresh the CRL in the {{ .Values.ingress.mtls.caSecret }} Secret, or replace the CA certificate (ADR-0007 dec 8). Once either expires, every device is refused at ingestion."
+            description: "The device-crl-check job log names it. Refresh the CRL in the {{ .Values.ingress.mtls.caSecret }} Secret, or replace the CA certificate (ADR-0007 dec 8, 10). Once either expires, every device is refused at ingestion."
         {{- end }}
         {{- if $cert }}
         # ADR-0007 dec 10: a device whose newest unrevoked certificate nears expiry owes a renewal.

@@ -5,7 +5,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
 """
-User management CLI for bootstrapping and recovery (ADR-0004 dec 5).
+User management CLI for bootstrapping and recovery (ADR-0004 dec 5, 11).
 
 Connects as the API gateway's role with its TLS verification (verify-full by default, ADR-0017).
 Database credentials come from the environment (inject them with `op run`). A password is never

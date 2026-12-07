@@ -103,8 +103,8 @@ NAMED_PAGE = re.compile(r"(?<![\w/.-])docs/[\w./-]+?\.md\b")
 
 
 def test_no_file_names_a_documentation_page_the_repository_does_not_hold():
-    """A comment, alert text or script naming ``docs/<page>.md`` sends a reader to a page; a page the
-    repository no longer holds is cited by its decision instead (ADR-0000 dec 10)."""
+    """A comment, alert text or script naming ``docs/<page>.md`` sends a reader to a page; a reference must
+    resolve (ADR-0000 dec 10), so a page the repository no longer holds is named nowhere."""
     out = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, check=True, capture_output=True, text=True).stdout
     missing = []
     for rel in filter(None, out.split("\0")):

@@ -33,7 +33,7 @@ tests:
         exp_alerts:
           - exp_labels: {severity: critical, namespace: if, cronjob: if-industryflow-device-crl-check}
             exp_annotations:
-              description: "The device-crl-check job log names it. Refresh the CRL in the industryflow-device-ca Secret, or replace the CA certificate (ADR-0007 dec 8). Once either expires, every device is refused at ingestion."
+              description: "The device-crl-check job log names it. Refresh the CRL in the industryflow-device-ca Secret, or replace the CA certificate (ADR-0007 dec 8, 10). Once either expires, every device is refused at ingestion."
               summary: "Device CRL or CA certificate is close to expiry"
 
   # A recent success keeps it quiet however old the job is; a success that goes stale raises it.
