@@ -1016,3 +1016,38 @@ def extrapolated(model: dict, host: Host, rate: int, allot: dict | None = None) 
         for k, p in model["parts"].items() if "var" in p)
     return not (c["processors_min"] <= host.processors <= c["processors_max"] and rate <= c["rate_max"]
                 and new <= c["new_connections_max"]) or past
+
+
+# --- the controller's model (ADR-0054 dec 7) ---------------------------------------------------------------
+
+KINDS = {"edge": "edge", "ingest": "path", None: "consumer"}
+CONTROLLER_SECTIONS = ("criteria", "latency", "pool")
+
+
+def controller_model(model: dict, host: Host, allot: dict) -> dict:
+    """The system model and parameters the platform supplies to its controller, in the controller's form:
+    each part's kind and parameters, its memory joined from the budget, the host and the allotment the
+    deployment is written with. Nothing in it is kept by hand; it is written from this model at a point."""
+    parts = {}
+    for k, p in model["parts"].items():
+        q = {n: v for n, v in p.items() if isinstance(v, (int, float, bool)) and n not in ("path", "measured")}
+        q["kind"] = KINDS[p.get("path")]
+        parts[k] = q
+    ing = model["ingest"]
+    flow = {"edge": ing["edge"], "admission": ing["part"], "reading_interval_s": float(ing["reading_interval_s"]),
+            "fleet": ing.get("fleet", "devices")}
+    flow.update({n: ing[n] for n in ("sensors", "member_share") if ing.get(n)})
+    out = {s: {n: v for n, v in model[s].items() if n != "measured"} for s in CONTROLLER_SECTIONS if s in model}
+    out.update({"reference": {"rate": int(model["reference_rate"])},
+                "memory": {"swap_slowdown": float(model["memory"]["swap_slowdown"])},
+                "flow": flow,
+                "host": {"processors": host.processors, "speed": host.speed, "memory_mib": host.memory_mib,
+                         "swap_mib": host.swap_mib, "outside": float(model.get("host", {}).get("outside", 0.0))},
+                "parts": parts,
+                "allotment": {k: {n: getattr(a, n) for n in CONTROLLER_ALLOTMENT if getattr(a, n) is not None}
+                              for k, a in allot.items()}})
+    return out
+
+
+CONTROLLER_ALLOTMENT = ("processes", "weight", "cpu_limit", "memory_mib", "swap_mib", "bound", "connections",
+                        "upstream", "keepalive_s", "retry_after_s")

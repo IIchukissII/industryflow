@@ -9,6 +9,7 @@ budget's guards)."""
 from __future__ import annotations
 
 import copy
+import json
 import math
 import sys
 
@@ -376,3 +377,31 @@ def test_the_fleet_sends_no_more_than_its_connections_carry():
     assert s.waiting_outside == pytest.approx(100.0 - s.taken)         # the rest waits with the clients
     later = pm.step(m, host, allot, 100.0, s)
     assert later.taken + later.waiting_outside == pytest.approx(100.0 + s.waiting_outside)  # offered again
+
+
+def test_the_controllers_model_carries_every_part_its_kind_its_parameters_and_its_allotment():
+    m = model()
+    h = pm.Host(2, 1.0, 4096, 1024)
+    point, _ = pm.evaluate(m, h, lambda procs, allot: 3 - procs["W"])
+    out = pm.controller_model(m, h, point.allot)
+    json.dumps(out, allow_nan=False)
+    assert set(out["parts"]) == set(m["parts"]) == set(out["allotment"])
+    assert {k: p["kind"] for k, p in out["parts"].items()} == {
+        k: {"edge": "edge", "ingest": "path"}.get(p.get("path"), "consumer") for k, p in m["parts"].items()}
+    for k, p in m["parts"].items():
+        numbers = {n for n, v in p.items() if isinstance(v, (int, float)) and n != "measured"}
+        assert numbers <= set(out["parts"][k]), k
+    assert out["flow"]["edge"] == m["ingest"]["edge"] and out["flow"]["admission"] == m["ingest"]["part"]
+    assert out["allotment"]["ingest"]["bound"] == point.allot["ingest"].bound
+    assert out["host"] == {"processors": 2, "speed": 1.0, "memory_mib": 4096, "swap_mib": 1024, "outside": 0.0}
+    assert out["reference"]["rate"] == m["reference_rate"]
+
+
+def test_the_platforms_own_model_exports_whole():
+    m = pm.load()
+    h = pm.Host(4, 1.0, 7765, 4095)
+    allot = pm.allotment(m, {"INGESTION_WORKERS": 3, "ALERT_DETECTOR_WORKERS": 3}, h)
+    out = pm.controller_model(m, h, allot)
+    json.dumps(out, allow_nan=False)
+    assert all(p["kind"] in ("edge", "path", "consumer") for p in out["parts"].values())
+    assert all("memory_base_mib" in p for p in out["parts"].values())
