@@ -149,3 +149,28 @@ def test_the_hub_and_the_quota_job_agree_on_the_pool(rendered):
     quota_rules = [r for r in role["rules"] if "resourcequotas" in r["resources"]]
     assert quota_rules == [{"apiGroups": [""], "resources": ["resourcequotas"],
                             "resourceNames": [env["NOTEBOOK_QUOTA_NAME"]], "verbs": ["get"]}]
+
+
+def test_a_pods_need_is_for_its_processes():
+    """A pod that runs more processes than its need was measured with needs each one's part (ADR-0050 dec 9)."""
+    import copy
+    need = copy.deepcopy(NEED)
+    p = need["services"]["api-gateway"]["processes"]
+    p["cpu_on_journeys"] = 2.0                         # a pod of the reference rate now runs several processes
+    out = host_memory.chart_resources(need)
+    more = int(out["processes"][p["var"]]) - int(p["measured_processes"])
+    assert more > 0
+    mib = {k: int(v["memory"][:-2]) for k, v in out["services"]["api-gateway"].items()}
+    base = {k: int(v["memory"][:-2]) for k, v in host_memory.chart_resources(NEED)["services"]["api-gateway"].items()}
+    assert mib["requests"] - base["requests"] >= more * p["resident_per_process_mib"]
+    assert mib["limits"] - base["limits"] >= more * (p["resident_per_process_mib"] + p["cold_per_process_mib"])
+
+
+def test_a_count_past_a_need_measured_without_its_part_per_process_is_refused():
+    import copy
+    need = copy.deepcopy(NEED)
+    name = next(n for n, s in need["services"].items()
+                if s.get("processes") and "resident_per_process_mib" not in s["processes"])
+    p = need["services"][name]["processes"]
+    with pytest.raises(ValueError, match="measure it again"):
+        host_memory.counted(need, {p["var"]: int(p["measured_processes"]) + 1})
