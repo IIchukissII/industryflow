@@ -11,6 +11,7 @@ the records in force outside the repository, not here.
 
 from __future__ import annotations
 
+import pathlib
 import re
 import subprocess
 
@@ -99,22 +100,38 @@ def test_every_markdown_anchor_resolves():
     assert not broken, "links to a heading that does not exist:\n" + "\n".join(broken)
 
 
-NAMED_PAGE = re.compile(r"(?<![\w/.-])docs/[\w./-]+?\.md\b")
+NAMED_PAGE = re.compile(r"(?<![\w/.-])(?:\.{1,2}/|\$\{?\w+\}?/)*(docs/[\w./-]+?\.md)\b")
+
+
+def _named_missing(rel: str, text: str, exists=lambda p: (ROOT / p).is_file()) -> list[str]:
+    """Each ``docs/<page>.md`` the text names, bare or after ``./``, ``../`` or a ``$VAR/``, that is a file neither
+    from the repository's root nor from the naming file's own folder."""
+    here = str(pathlib.PurePosixPath(rel).parent)
+    return [f"{rel}:{_line(text, m.start())}: {m.group(0)}" for m in NAMED_PAGE.finditer(text)
+            if not (exists(m.group(1)) or exists(str(pathlib.PurePosixPath(here) / m.group(1))))]
+
+
+def test_the_page_finder_sees_every_form_of_a_page_name():
+    text = "a docs/x.md b ./docs/x.md c ../docs/x.md d $ROOT/docs/x.md e ${ROOT}/docs/x.md f [p](docs/x.md#s)\n" \
+           "g services/a/docs/x.md h docs/y.md"
+    found = _named_missing("README.md", text, exists=lambda p: p == "docs/y.md")
+    assert [f.split(": ")[1] for f in found] == ["docs/x.md", "./docs/x.md", "../docs/x.md", "$ROOT/docs/x.md",
+                                                  "${ROOT}/docs/x.md", "docs/x.md"]
+    assert not _named_missing("services/a/README.md", "see docs/x.md", exists=lambda p: p == "services/a/docs/x.md")
 
 
 def test_no_file_names_a_documentation_page_the_repository_does_not_hold():
-    """A comment, alert text or script naming ``docs/<page>.md`` sends a reader to a page; a reference must
-    resolve (ADR-0000 dec 10), so a page the repository no longer holds is named nowhere."""
+    """A comment, alert text, script or document naming ``docs/<page>.md`` sends a reader to a page; a reference
+    must resolve (ADR-0000 dec 10), so a page the repository no longer holds is named nowhere."""
     out = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, check=True, capture_output=True, text=True).stdout
     missing = []
     for rel in filter(None, out.split("\0")):
         path = ROOT / rel
-        if rel.endswith(".md") or not path.is_file() or rel.startswith("tests/config_guards/"):
+        if not path.is_file() or rel.startswith("tests/config_guards/"):
             continue
         try:
             text = path.read_text()
         except UnicodeDecodeError:
             continue
-        missing += [f"{rel}:{_line(text, m.start())}: {m.group(0)}" for m in NAMED_PAGE.finditer(text)
-                    if not (ROOT / m.group(0)).is_file()]
+        missing += _named_missing(rel, text)
     assert not missing, "\n".join(missing)
