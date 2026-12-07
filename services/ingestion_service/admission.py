@@ -20,10 +20,15 @@ running deployment's observer reads (ADR-0054 dec 1).
 
 The bound is an input a controller changes while the service runs (ADR-0054 dec 2, 5, 7): when the deployment
 names a control file (``INGESTION_IN_FLIGHT_CONTROL``), each process reads it at most once a second, as
-``{"value": the path's bound, "until": unix seconds or null}``, and takes ``value`` over the processes as its
-share. The share never exceeds the evaluated one (dec 3), is at least 1, and returns to the evaluated one when
-the file is missing, unreadable, malformed or past its ``until``: a controller that stops renewing its value,
-or stops altogether, leaves the deployment as it was evaluated.
+``{"value": the path's bound, "until": unix seconds}``, and takes ``value`` over the processes as its share.
+The share never exceeds the evaluated one (dec 3), is at least 1, and returns to the evaluated one when the file
+is missing, unreadable, malformed, has no ``until``, is past it or names one more than ``MAX_HOLD_S`` ahead:
+every value in force ends soon, so a controller that stops renewing it, or stops altogether, leaves the
+deployment as it was evaluated. The share is the bound over the processes rounded up, as the evaluation
+rounds it (scripts/host-memory.py), so the evaluated bound written back is the evaluated share. The writer
+replaces the file whole and leaves it readable by the service's user; one it cannot read holds the
+evaluated share. Every request re-reads it once a second, the metrics scrape included, so the bound gauge
+shows a lapse with no readings arriving.
 """
 import contextlib
 import glob
@@ -77,6 +82,10 @@ def forget_dead_processes() -> None:
 
 log = logging.getLogger(__name__)
 
+# The longest a controller's value is held without being renewed: a controller renews each period, and a value
+# that outlives it by more lowers the path for nothing (ADR-0054 dec 4).
+MAX_HOLD_S = 900
+
 
 class Share:
     """A process's share of the bound: the evaluated one, or a controller's smaller one while it is in force."""
@@ -94,9 +103,11 @@ class Share:
             self.checked = self.monotonic()
             value, why = self._read()
             if why != self.why:
-                log.warning("admission control: %s", why) if why else log.info("admission control: in force")
+                if why:
+                    log.warning("admission control: %s", why)
                 self.why = why
             if value != self.value:
+                log.info("admission control: share %d of %d evaluated", value, self.evaluated)
                 self.value = value
                 BOUND.set(value)
         return self.value
@@ -111,12 +122,19 @@ class Share:
             return self.evaluated, f"{self.control}: {e}; the evaluated share holds"
         value = body.get("value") if isinstance(body, dict) else None
         until = body.get("until") if isinstance(body, dict) else None
+        if until is None:
+            return self.evaluated, None                     # a return: no value in force
         if (not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value)
-                or not (until is None or (isinstance(until, (int, float)) and not isinstance(until, bool)))):
-            return self.evaluated, f"{self.control}: not {{value: a number, until: a time or null}}"
-        if until is not None and self.clock() >= until:
+                or not isinstance(until, (int, float)) or isinstance(until, bool) or not math.isfinite(until)):
+            return self.evaluated, f"{self.control}: not {{value: a number, until: a time}}"
+        if value <= 0:
+            return self.evaluated, f"{self.control}: value {value} is not a bound; the evaluated share holds"
+        now = self.clock()
+        if now >= until:
             return self.evaluated, None
-        return max(1, min(self.evaluated, int(value // self.processes))), None
+        if until - now > MAX_HOLD_S:
+            return self.evaluated, f"{self.control}: until {until} is more than {MAX_HOLD_S} s ahead"
+        return max(1, min(self.evaluated, math.ceil(value / self.processes))), None
 
 
 _BODY = json.dumps({"detail": "The ingest path is past its capacity; send the reading again later"}).encode()
@@ -140,9 +158,12 @@ class Admission:
         IN_FLIGHT.set(0)
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] != "http" or (scope.get("method"), scope.get("path")) != BOUNDED:
+        if scope["type"] != "http":
             return await self.app(scope, receive, send)
-        if self.in_flight >= self.share.current():
+        share = self.share.current()
+        if (scope.get("method"), scope.get("path")) != BOUNDED:
+            return await self.app(scope, receive, send)
+        if self.in_flight >= share:
             REFUSED.inc()
             await send({"type": "http.response.start", "status": 503,
                         "headers": [(b"content-type", b"application/json"),

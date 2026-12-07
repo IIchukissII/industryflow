@@ -10,6 +10,7 @@ load; a freed place admits the next reading.
 """
 import asyncio
 import json
+import time
 import os
 
 import httpx
@@ -100,7 +101,7 @@ def test_the_service_holds_its_derived_share():
 
 def test_a_controlled_bound_in_force_refuses_past_it(tmp_path):
     path = tmp_path / "admission.json"
-    path.write_text(json.dumps({"value": 1, "until": None}))
+    path.write_text(json.dumps({"value": 1, "until": time.time() + 60}))
     release, entered = asyncio.Event(), []
     app = admission.Admission(_held_app(release, entered), share=5, retry_after=1, processes=1, control=str(path))
 
@@ -120,7 +121,7 @@ def test_a_controlled_bound_in_force_refuses_past_it(tmp_path):
     assert asyncio.run(run()) == [503, 202]
 
 
-@pytest.mark.parametrize("value", ["0", "-1", "two"])
+@pytest.mark.parametrize("value", ["", "0", "-1", "two"])
 def test_an_unusable_process_count_stops_the_service(monkeypatch, value):
     monkeypatch.setenv("INGESTION_WORKERS", value)
     with pytest.raises(RuntimeError, match="INGESTION_WORKERS"):
@@ -218,25 +219,45 @@ def test_the_controlled_bound_is_shared_over_the_processes_never_above_the_evalu
     path.write_text(json.dumps({"value": 200, "until": 1100}))
     c.m += 1
     assert s.current() == 50                                    # 200 over 4 processes
+    path.write_text(json.dumps({"value": 197, "until": 1100}))
+    c.m += 1
+    assert s.current() == 50                                    # rounded up, as the evaluation rounds it
     path.write_text(json.dumps({"value": 10_000, "until": 1100}))
     c.m += 1
     assert s.current() == 100                                   # never above the evaluated share
-    path.write_text(json.dumps({"value": 1, "until": None}))
+    path.write_text(json.dumps({"value": 1, "until": 1100}))
     c.m += 1
     assert s.current() == 1                                     # at least 1
+    path.write_text(json.dumps({"value": 1, "until": None}))
+    c.m += 1
+    assert s.current() == 100                                   # no end: a return, never a value held forever
 
 
 def test_the_controlled_bound_lapses_at_its_end_and_on_a_file_out_of_form(tmp_path):
     s, path, c = _share(tmp_path)
     path.write_text(json.dumps({"value": 200, "until": 1100}))
     assert s.current() == 50
-    c.t, c.m = 1100.0, c.m + 1
-    assert s.current() == 100                                   # past its end: the evaluated share
-    for body in ('{"value": "x", "until": null}', '{"value": 200}x', '[200]', '{"value": true, "until": null}',
-                 '{"value": 200, "until": "soon"}', '{"value": NaN, "until": null}'):
+    path.write_text(json.dumps({"value": 200, "until": 1000 + admission.MAX_HOLD_S + 1}))
+    c.m += 1
+    assert s.current() == 100                                   # held longer than a controller renews: refused
+    path.write_text(json.dumps({"value": 200, "until": 1100}))
+    c.m += 1
+    assert s.current() == 50
+    for body in ('{"value": "x", "until": 1100}', '{"value": 200}x', '[200]', '{"value": true, "until": 1100}',
+                 '{"value": 200, "until": "soon"}', '{"value": NaN, "until": 1100}', '{"value": 200}',
+                 '{"value": 200, "until": null}', '{"value": 200, "until": Infinity}', '{"value": 200, "until": NaN}',
+                 '{"value": 0, "until": 1100}', '{"value": -5, "until": 1100}', '{"value": 200, "until": 1e300}'):
+        path.write_text(json.dumps({"value": 200, "until": 1100}))
+        c.m += 1
+        assert s.current() == 50
         path.write_text(body)
         c.m += 1
         assert s.current() == 100, body
+    path.write_text(json.dumps({"value": 200, "until": 1100}))
+    c.m += 1
+    assert s.current() == 50
+    c.t, c.m = 1100.0, c.m + 1
+    assert s.current() == 100                                   # past its end: the evaluated share
     path.unlink()
     c.m += 1
     assert s.current() == 100
@@ -244,9 +265,9 @@ def test_the_controlled_bound_lapses_at_its_end_and_on_a_file_out_of_form(tmp_pa
 
 def test_the_control_file_is_read_at_most_once_a_second(tmp_path):
     s, path, c = _share(tmp_path)
-    path.write_text(json.dumps({"value": 200, "until": None}))
+    path.write_text(json.dumps({"value": 200, "until": 1100}))
     assert s.current() == 50
-    path.write_text(json.dumps({"value": 40, "until": None}))
+    path.write_text(json.dumps({"value": 40, "until": 1100}))
     c.m += 0.5
     assert s.current() == 50
     c.m += 0.5
@@ -257,3 +278,20 @@ def test_without_a_control_file_the_evaluated_share_holds(tmp_path):
     from admission import Share
     s = Share(100, 4, None)
     assert s.current() == 100
+
+
+def test_the_bound_gauge_shows_a_lapse_on_a_scrape_with_no_readings_arriving(tmp_path):
+    path = tmp_path / "admission.json"
+    path.write_text(json.dumps({"value": 2, "until": time.time() + 60}))
+    seen = []
+
+    async def inner(scope, receive, send):
+        seen.append(scope["path"])
+    app = admission.Admission(inner, share=5, retry_after=1, processes=1, control=str(path))
+    scrape = {"type": "http", "method": "GET", "path": "/metrics"}
+    asyncio.run(app(scrape, None, None))
+    assert app.share.value == 2
+    path.unlink()
+    app.share.checked -= 1
+    asyncio.run(app(scrape, None, None))
+    assert app.share.value == 5 and seen == ["/metrics", "/metrics"]
