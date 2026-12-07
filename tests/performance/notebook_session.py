@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""The reference journey of an authoring session (docs/operations/capacity.md#a-notebook-session,
-ADR-0050 dec 5), run inside the session's container: a kernel that stays alive runs every code cell of a
+"""The reference journey of an authoring session (ADR-0050 dec 5), run inside the session's container: a kernel that stays alive runs every code cell of a
 notebook, then waits for the marker file /tmp/use-now, then carries on with the same data (the features
 and the fit again, a summary of the frame), then holds its state until stopped.
 

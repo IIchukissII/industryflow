@@ -42,7 +42,7 @@ def _external(target: str) -> bool:
 
 def test_the_guard_is_looking():
     links = [m for text in DOCUMENTS.values() for m in LINK.finditer(text) if not _external(m.group(1))]
-    assert len(DOCUMENTS) >= 5 and len(links) >= 5, "documents or relative links not found"
+    assert len(DOCUMENTS) >= 4 and len(links) >= 5, "documents or relative links not found"
 
 
 def test_every_relative_markdown_link_resolves():

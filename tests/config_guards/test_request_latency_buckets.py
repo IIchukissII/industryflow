@@ -11,7 +11,7 @@ import ast
 from _repo import ROOT
 from industryflow_contracts.request_metrics import REQUEST_LATENCY_BUCKETS
 
-CRITERION_S = 0.5  # the ingest p95 at the device (docs/operations/capacity.md)
+CRITERION_S = 0.5  # the ingest p95 at the device (ADR-0051 dec 3)
 
 
 def _instrument_calls(tree):
