@@ -49,6 +49,7 @@ not fit the host's memory, naming what the host lacks.
 from __future__ import annotations
 
 import argparse
+import json
 import math
 import os
 import pathlib
@@ -542,6 +543,8 @@ def main() -> int:
                    help="the processors' speed against the reference, for planning; else measured here")
     p.add_argument("--print", action="store_true", help="print the budget, write nothing")
     p.add_argument("--helm", action="store_true", help="write the chart's measuredResources block instead")
+    p.add_argument("--controller-model", metavar="FILE",
+                   help="also write the controller's model at the chosen point (ADR-0054 dec 7), as JSON")
     p.add_argument("--profiles", action="store_true",
                    help="print the running profiles COMPOSE_PROFILES names, one per line, and write nothing")
     a = p.parse_args()
@@ -605,6 +608,10 @@ def main() -> int:
         if unknown:
             print(f"host-memory: WARNING {', '.join(unknown)} not in the system model "
                   f"({SYSTEM_MODEL.relative_to(ROOT)})", file=sys.stderr)
+        if a.controller_model:
+            out = performance_model.controller_model(model, machine, point.allot)
+            pathlib.Path(a.controller_model).write_text(json.dumps(out, indent=1, sort_keys=True) + "\n")
+            print(f"host-memory: the controller's model in {a.controller_model}", file=sys.stderr)
         if a.print:
             print("\n".join(f"{k}={v}" for k, v in values.items()))
         else:
