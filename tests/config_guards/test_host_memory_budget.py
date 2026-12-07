@@ -304,6 +304,23 @@ def test_a_process_run_services_state_counts_its_processes_once():
     assert need["services"]["ingestion-service"]["resident_mib"] == pytest.approx(300.0)
 
 
+def test_a_part_of_several_services_shares_its_states_growth_over_them():
+    """What a part's memory state adds to its services' measured need is shared over them by that need (ADR-0051
+    dec 7): the budget holds the whole growth once."""
+    model = host_memory.performance_model.load()
+    point, _ = host_memory.evaluate(NEED, model, LARGE_HOST_MIB, LARGE_SWAP_MIB, processors=CPUS, speed=1.0)
+    k, p = next((k, p) for k, p in model["parts"].items() if len(p["services"]) > 1)
+    allot = copy.deepcopy(point.allot)
+    before = sum(float(NEED["services"][n]["resident_mib"]) for n in p["services"])
+    allot[k].memory_state_mib = before + 100.0
+    need = host_memory.state_need(NEED, model, allot)
+    after = {n: need["services"][n]["resident_mib"] for n in p["services"]}
+    assert sum(after.values()) == pytest.approx(before + 100.0)
+    for n in p["services"]:
+        r = float(NEED["services"][n]["resident_mib"])
+        assert after[n] == pytest.approx(r + 100.0 * r / before)
+
+
 def test_the_pools_cgroup_follows_dockers_driver():
     """Under systemd a slice, which systemd nests by its name; under cgroupfs a path of its own."""
     assert host_memory.budget(NEED, LARGE_HOST_MIB, LARGE_SWAP_MIB, "systemd", processors=CPUS)["NOTEBOOK_CGROUP_PARENT"].endswith(".slice")

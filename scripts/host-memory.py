@@ -271,19 +271,30 @@ def processes(need: dict, capacity: int) -> dict:
 
 
 def state_need(need: dict, model: dict, allot: dict | None) -> dict:
-    """``need`` with each service the model holds alone taking its memory state at the chosen allotment: what
-    its rate, its queue and its connections add to its measured need (ADR-0051 dec 1, 7). The state holds the
-    allotment's processes; a process-run service's is taken at its measured count, which ``counted`` adds to."""
+    """``need`` with each service of a part taking its part's memory state at the chosen allotment: what its
+    rate, its queue and its connections add to the measured need, shared over a part's services by that need
+    (ADR-0051 dec 1, 7). The state holds the allotment's processes; a process-run service's is taken at its
+    measured count, which ``counted`` adds to."""
     if not allot:
         return need
     services = dict(need["services"])
     for k, p in model["parts"].items():
-        if len(p["services"]) == 1 and p["services"][0] in services and allot[k].memory_state_mib is not None:
-            name = p["services"][0]
+        names = [n for n in p["services"] if n in services]
+        if not names or len(names) != len(p["services"]) or allot[k].memory_state_mib is None:
+            continue
+        if len(names) == 1:
+            name = names[0]
             procs = services[name].get("processes")
             more = (allot[k].processes - int(procs["measured_processes"])) if procs else 0
             per = float(procs["resident_per_process_mib"]) if more else 0.0
             services[name] = {**services[name], "resident_mib": allot[k].memory_state_mib - more * per}
+            continue
+        # A part of several services: what its state adds to their measured need, shared by that need.
+        base = sum(float(services[n]["resident_mib"]) for n in names)
+        grown = allot[k].memory_state_mib - base
+        for n in names:
+            share = float(services[n]["resident_mib"]) / base if base > 0 else 1 / len(names)
+            services[n] = {**services[n], "resident_mib": float(services[n]["resident_mib"]) + grown * share}
     return {**need, "services": services}
 
 
