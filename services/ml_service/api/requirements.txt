@@ -57,7 +57,7 @@ pandas==2.3.3
 evidently==0.7.23
 
 # Feature Store
-redis[asyncio]==8.2.0
+redis==8.2.0
 
 # Prometheus metrics
 prometheus-fastapi-instrumentator==8.1.0
