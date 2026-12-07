@@ -405,3 +405,21 @@ def test_the_platforms_own_model_exports_whole():
     json.dumps(out, allow_nan=False)
     assert all(p["kind"] in ("edge", "path", "consumer") for p in out["parts"].values())
     assert all("memory_base_mib" in p for p in out["parts"].values())
+    c = out["identified"]["checked"]
+    assert (c["processors_min"], c["processors_max"], c["rate_max"]) == (
+        m["checked"]["processors_min"], m["checked"]["processors_max"], m["checked"]["rate_max"])
+    assert c["processes"] == {k: m["checked"]["processes"][p["var"]] for k, p in m["parts"].items()
+                              if p.get("var") in m["checked"]["processes"]}
+    assert set(c["processes"]) <= set(out["parts"])
+
+
+def test_the_controllers_model_never_leaves_out_its_checked_range():
+    m = pm.load()
+    h = pm.Host(4, 1.0, 7765, 4095)
+    allot = pm.allotment(m, {"INGESTION_WORKERS": 3, "ALERT_DETECTOR_WORKERS": 3}, h)
+    without = {k: v for k, v in m.items() if k != "checked"}
+    with pytest.raises(KeyError):
+        pm.controller_model(without, h, allot)
+    stray = {**m, "checked": {**m["checked"], "processes": {**m["checked"]["processes"], "NO_SUCH_WORKERS": 2}}}
+    with pytest.raises(ValueError, match="NO_SUCH_WORKERS"):
+        pm.controller_model(stray, h, allot)
