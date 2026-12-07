@@ -18,7 +18,7 @@
 # owners.
 #
 # DESTRUCTIVE: restoring into an existing database drops and recreates it. A cutover restore is run
-# deliberately by an operator following docs/operations/backup-and-recovery.md; the scheduled
+# deliberately by an operator following ADR-0032 dec 6, 7; the scheduled
 # rehearsal (db-rehearse.sh) restores only into its own scratch name. Restore the globals (roles)
 # first if rebuilding a fresh cluster (see runbook).
 #

@@ -60,7 +60,7 @@ def test_a_tenant_is_provisioned_used_suspended_and_deleted_from_every_store(edg
     root.put(f"/api/companies/{cid}", json={"is_active": True}, expect=(400, 409))
 
     # The job empties each store; the device CA's revocation and the tracking store's collection are
-    # the operator steps it waits on (docs/operations/user-management.md).
+    # the operator steps it waits on (ADR-0033).
     deadline, status = time.monotonic() + DELETION_TIMEOUT, None
     while time.monotonic() < deadline:
         env.job("tenant-delete", "tenant-delete")

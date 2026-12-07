@@ -84,7 +84,7 @@ jobs:
           sh scripts/device-ca.sh init
           sh scripts/device-ca.sh issue 00000000-0000-4000-8000-000000000001 smoke-device
           test -f deploy/device-ca/ca-chain.crt && test -f deploy/device-ca/crl/device-ca.crl
-          # Issued per tenant and serial; current.* names the newest (docs/operations/device-mtls.md).
+          # Issued per tenant and serial; current.* names the newest (ADR-0007 dec 5).
           dev=deploy/device-ca/devices/00000000-0000-4000-8000-000000000001/smoke-device
           test -f "$dev/current.chain.crt" && test -f "$dev/current.key"
 

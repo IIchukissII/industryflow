@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-# The platform's measured need (ADR-0050; manual: docs/getting-started.md, Resource budget). A service's memory
+# The platform's measured need (ADR-0050 dec 1-3). A service's memory
 # follows its software and its load, not the host: each service's need is a measurement on the reference host,
 # dated, never chosen, in two parts: resident, the pages in use (anon, shmem, kernel, mapped code), which must
 # sit in memory; and cold, the pages held but untouched, which may sit in swap. scripts/host-memory.py derives

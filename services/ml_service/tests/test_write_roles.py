@@ -4,7 +4,7 @@
 
 """
 Every route that changes tenant data needs a writer role (engineer or admin) or a superuser; an
-observer is read-only and gets 403 (docs/operations/user-management.md, ADR-0004 dec 5).
+observer is read-only and gets 403 (ADR-0004 dec 5).
 
 The role is the account's, re-read on each request through the real ``verify_jwt_token`` against a
 fake account store. Downstream (repository, capability store, MLflow client, registration gate) is a

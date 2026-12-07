@@ -97,3 +97,24 @@ def test_the_anchor_guard_sees_a_missing_heading():
 def test_every_markdown_anchor_resolves():
     broken = [b for rel, text in DOCUMENTS.items() for b in _broken_anchors(rel, text, _read)]
     assert not broken, "links to a heading that does not exist:\n" + "\n".join(broken)
+
+
+NAMED_PAGE = re.compile(r"(?<![\w/.-])docs/[\w./-]+?\.md\b")
+
+
+def test_no_file_names_a_documentation_page_the_repository_does_not_hold():
+    """A comment, alert text or script naming ``docs/<page>.md`` sends a reader to a page; a page the
+    repository no longer holds is cited by its decision instead (ADR-0000 dec 10)."""
+    out = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, check=True, capture_output=True, text=True).stdout
+    missing = []
+    for rel in filter(None, out.split("\0")):
+        path = ROOT / rel
+        if rel.endswith(".md") or not path.is_file() or rel.startswith("tests/config_guards/"):
+            continue
+        try:
+            text = path.read_text()
+        except UnicodeDecodeError:
+            continue
+        missing += [f"{rel}:{_line(text, m.start())}: {m.group(0)}" for m in NAMED_PAGE.finditer(text)
+                    if not (ROOT / m.group(0)).is_file()]
+    assert not missing, "\n".join(missing)
