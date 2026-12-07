@@ -1047,13 +1047,15 @@ def controller_model(model: dict, host: Host, allot: dict) -> dict:
                 "parts": parts,
                 "allotment": {k: {n: getattr(a, n) for n in CONTROLLER_ALLOTMENT if getattr(a, n) is not None}
                               for k, a in allot.items()}})
-    if "checked" in model:
-        # The range the parameters were checked over: outside it the controller does not steer (ADR-0054 dec 3).
-        c = model["checked"]
-        by_var = {p["var"]: k for k, p in model["parts"].items() if "var" in p}
-        out["identified"] = {"checked": {
-            **{n: c[n] for n in ("processors_min", "processors_max", "rate_max", "new_connections_max") if n in c},
-            "processes": {by_var[v]: int(n) for v, n in c.get("processes", {}).items() if v in by_var}}}
+    # The range the parameters were checked over: outside it the controller does not steer (ADR-0054 dec 3).
+    c = model["checked"]
+    by_var = {p["var"]: k for k, p in model["parts"].items() if "var" in p}
+    unknown = sorted(set(c.get("processes", {})) - set(by_var))
+    if unknown:
+        raise ValueError(f"[checked.processes] {unknown}: no part carries these counts")
+    out["identified"] = {"checked": {
+        **{n: c[n] for n in ("processors_min", "processors_max", "rate_max", "new_connections_max")},
+        "processes": {by_var[v]: int(n) for v, n in c.get("processes", {}).items()}}}
     return out
 
 

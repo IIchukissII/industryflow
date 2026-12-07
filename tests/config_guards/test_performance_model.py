@@ -411,3 +411,15 @@ def test_the_platforms_own_model_exports_whole():
     var = {p["var"]: k for k, p in m["parts"].items() if "var" in p}
     assert c["processes"] == {var[v]: n for v, n in m["checked"]["processes"].items()}
     assert set(c["processes"]) <= set(out["parts"])
+
+
+def test_the_controllers_model_never_leaves_out_its_checked_range():
+    m = pm.load()
+    h = pm.Host(4, 1.0, 7765, 4095)
+    allot = pm.allotment(m, {"INGESTION_WORKERS": 3, "ALERT_DETECTOR_WORKERS": 3}, h)
+    without = {k: v for k, v in m.items() if k != "checked"}
+    with pytest.raises(KeyError):
+        pm.controller_model(without, h, allot)
+    stray = {**m, "checked": {**m["checked"], "processes": {**m["checked"]["processes"], "NO_SUCH_WORKERS": 2}}}
+    with pytest.raises(ValueError, match="NO_SUCH_WORKERS"):
+        pm.controller_model(stray, h, allot)
