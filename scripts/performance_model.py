@@ -1047,14 +1047,16 @@ def controller_model(model: dict, host: Host, allot: dict) -> dict:
                 "parts": parts,
                 "allotment": {k: {n: getattr(a, n) for n in CONTROLLER_ALLOTMENT if getattr(a, n) is not None}
                               for k, a in allot.items()}})
-    # The range the parameters were checked over: outside it the controller does not steer (ADR-0054 dec 3).
+    # The range the parameters were checked over, the load beside the platform included: outside it the controller
+    # does not steer (ADR-0054 dec 3).
     c = model["checked"]
     counts = c.get("processes", {})
     unknown = sorted(set(counts) - {p["var"] for p in model["parts"].values() if "var" in p})
     if unknown:
         raise ValueError(f"[checked.processes] {unknown}: no part carries these counts")
     out["identified"] = {"checked": {
-        **{n: c[n] for n in ("processors_min", "processors_max", "rate_max", "new_connections_max")},
+        **{n: c[n] for n in ("processors_min", "processors_max", "rate_max", "new_connections_max", "busy_max",
+                         "busy_rate_max")},
         "processes": {k: int(counts[p["var"]]) for k, p in model["parts"].items() if p.get("var") in counts}}}
     return out
 
