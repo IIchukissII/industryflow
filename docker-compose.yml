@@ -808,6 +808,9 @@ services:
       # retry interval (ADR-0052 dec 2, 7).
       INGESTION_IN_FLIGHT_PER_PROCESS: ${INGESTION_IN_FLIGHT_PER_PROCESS:?run scripts/host-memory.py}
       INGESTION_RETRY_AFTER_SECONDS: ${INGESTION_RETRY_AFTER_SECONDS:?run scripts/host-memory.py}
+      # The bound as a controller's input (ADR-0054 dec 2, 5, 7): read from the control volume, never above the
+      # evaluated share, back to it when the file is missing or past its end.
+      INGESTION_IN_FLIGHT_CONTROL: /run/industryflow/control/admission.json
       # The shared count of tenant quotas (ADR-0002 dec 3, ADR-0049 dec 4): counters only.
       QUOTA_REDIS_URL: redis://quota-redis:6379/0
       # The tenant's readings cap: a whole number, off, or a share of the ingest capacity; unset takes the
@@ -816,6 +819,9 @@ services:
       TENANT_QUOTA_READINGS_PER_SECOND: ${TENANT_QUOTA_READINGS_PER_SECOND:-}
       INGEST_CAPACITY_READINGS_PER_SECOND: ${INGEST_CAPACITY_READINGS_PER_SECOND:?run scripts/host-memory.py}
     # Ingestion is stateless: mTLS-authenticated, Kafka and the quota count only. No database role (ADR-0002).
+    # The control volume it only reads: the controller's site agent, outside this file, writes it (ADR-0054 dec 7).
+    volumes:
+      - ingestion-control:/run/industryflow/control:ro
     depends_on:
       kafka:
         # Wait for Kafka to be READY, not just started — otherwise the producer can hit a
@@ -2118,6 +2124,8 @@ services:
 # ==========================================================================
 
 volumes:
+  # The ingest path's control inputs (ADR-0054 dec 7): written by a controller's site agent, read by ingestion.
+  ingestion-control:
   zookeeper-data:
   zookeeper-logs:
   kafka-data:

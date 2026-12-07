@@ -17,11 +17,21 @@ the load, so a saturated process is still seen as alive and measured.
 
 The readings in flight and the bound are metrics, each summed over the live processes: states the
 running deployment's observer reads (ADR-0054 dec 1).
+
+The bound is an input a controller changes while the service runs (ADR-0054 dec 2, 5, 7): when the deployment
+names a control file (``INGESTION_IN_FLIGHT_CONTROL``), each process reads it at most once a second, as
+``{"value": the path's bound, "until": unix seconds or null}``, and takes ``value`` over the processes as its
+share. The share never exceeds the evaluated one (dec 3), is at least 1, and returns to the evaluated one when
+the file is missing, unreadable, malformed or past its ``until``: a controller that stops renewing its value,
+or stops altogether, leaves the deployment as it was evaluated.
 """
 import contextlib
 import glob
 import json
+import logging
+import math
 import os
+import time
 
 from prometheus_client import Counter, Gauge
 
@@ -65,19 +75,63 @@ def forget_dead_processes() -> None:
             continue
 
 
+log = logging.getLogger(__name__)
+
+
+class Share:
+    """A process's share of the bound: the evaluated one, or a controller's smaller one while it is in force."""
+
+    def __init__(self, evaluated: int, processes: int, control: str | None = None,
+                 clock=time.time, monotonic=time.monotonic):
+        if processes < 1:
+            raise ValueError(f"the ingest path's processes must be at least 1, not {processes}")
+        self.evaluated, self.processes, self.control = evaluated, processes, control
+        self.clock, self.monotonic = clock, monotonic
+        self.value, self.checked, self.why = evaluated, -math.inf, None
+
+    def current(self) -> int:
+        if self.control is not None and self.monotonic() - self.checked >= 1.0:
+            self.checked = self.monotonic()
+            value, why = self._read()
+            if why != self.why:
+                log.warning("admission control: %s", why) if why else log.info("admission control: in force")
+                self.why = why
+            if value != self.value:
+                self.value = value
+                BOUND.set(value)
+        return self.value
+
+    def _read(self) -> tuple[int, str | None]:
+        try:
+            with open(self.control) as f:
+                body = json.load(f)
+        except FileNotFoundError:
+            return self.evaluated, None
+        except (OSError, ValueError) as e:
+            return self.evaluated, f"{self.control}: {e}; the evaluated share holds"
+        value = body.get("value") if isinstance(body, dict) else None
+        until = body.get("until") if isinstance(body, dict) else None
+        if (not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value)
+                or not (until is None or (isinstance(until, (int, float)) and not isinstance(until, bool)))):
+            return self.evaluated, f"{self.control}: not {{value: a number, until: a time or null}}"
+        if until is not None and self.clock() >= until:
+            return self.evaluated, None
+        return max(1, min(self.evaluated, int(value // self.processes))), None
+
+
 _BODY = json.dumps({"detail": "The ingest path is past its capacity; send the reading again later"}).encode()
 
 
 class Admission:
     """ASGI middleware holding the process's share of the bound on the device writes in flight."""
 
-    def __init__(self, app, share: int, retry_after: int):
+    def __init__(self, app, share: int, retry_after: int, processes: int = 1, control: str | None = None):
         if share < 1:
             raise ValueError(f"a process's share of the readings in flight must be at least 1, not {share}")
         if retry_after < 1:
             raise ValueError(f"a refusal's retry interval must be at least 1 s, not {retry_after}")
         self.app = app
-        self.share = share
+        self.share = Share(share, processes, control)
         self.retry_after = str(retry_after).encode()
         self.in_flight = 0
         forget_dead_processes()
@@ -88,7 +142,7 @@ class Admission:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http" or (scope.get("method"), scope.get("path")) != BOUNDED:
             return await self.app(scope, receive, send)
-        if self.in_flight >= self.share:
+        if self.in_flight >= self.share.current():
             REFUSED.inc()
             await send({"type": "http.response.start", "status": 503,
                         "headers": [(b"content-type", b"application/json"),
