@@ -1049,13 +1049,13 @@ def controller_model(model: dict, host: Host, allot: dict) -> dict:
                               for k, a in allot.items()}})
     # The range the parameters were checked over: outside it the controller does not steer (ADR-0054 dec 3).
     c = model["checked"]
-    by_var = {p["var"]: k for k, p in model["parts"].items() if "var" in p}
-    unknown = sorted(set(c.get("processes", {})) - set(by_var))
+    counts = c.get("processes", {})
+    unknown = sorted(set(counts) - {p["var"] for p in model["parts"].values() if "var" in p})
     if unknown:
         raise ValueError(f"[checked.processes] {unknown}: no part carries these counts")
     out["identified"] = {"checked": {
         **{n: c[n] for n in ("processors_min", "processors_max", "rate_max", "new_connections_max")},
-        "processes": {by_var[v]: int(n) for v, n in c.get("processes", {}).items()}}}
+        "processes": {k: int(counts[p["var"]]) for k, p in model["parts"].items() if p.get("var") in counts}}}
     return out
 
 
