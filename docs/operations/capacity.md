@@ -58,7 +58,8 @@ Ceiling: about 875 readings/s, bound by CPU.**
 | `ingestion-edge` (TLS) | 0.24 |
 | `timescaledb`, `kafka`, `spark-streaming`, `spark-aggregations`, `minio` | 0.12–0.13 each |
 
-Spark runs at a lower CPU weight than the ingest path (`SPARK_CPU_SHARES`). Under contention the ingest
+Spark runs at a lower CPU weight than the ingest path (`SPARK_CPU_SHARES`, written by `scripts/host-memory.py`
+from the performance model). Under contention the ingest
 path keeps its latency, and Kafka holds what Spark has not processed yet.
 
 ## Memory

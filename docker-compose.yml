@@ -595,7 +595,7 @@ services:
     memswap_limit: ${SPARK_STREAMING_MEMSWAP_LIMIT:?run scripts/host-memory.py}
     # Lower CPU weight than the ingest path (default 1024): under contention ingest keeps its latency
     # and Kafka buffers what Spark falls behind on; idle CPU stays available to Spark.
-    cpu_shares: ${SPARK_CPU_SHARES:-256}
+    cpu_shares: ${SPARK_CPU_SHARES:?run scripts/host-memory.py}
 
   # Spark Aggregations - Create 1min, 5min, 1hour aggregations
   spark-aggregations:
@@ -645,7 +645,7 @@ services:
     memswap_limit: ${SPARK_AGGREGATIONS_MEMSWAP_LIMIT:?run scripts/host-memory.py}
     # Lower CPU weight than the ingest path (default 1024): under contention ingest keeps its latency
     # and Kafka buffers what Spark falls behind on; idle CPU stays available to Spark.
-    cpu_shares: ${SPARK_CPU_SHARES:-256}
+    cpu_shares: ${SPARK_CPU_SHARES:?run scripts/host-memory.py}
 
   # ==========================================================================
   # API Gateway - REST API with schema-per-tenant routing

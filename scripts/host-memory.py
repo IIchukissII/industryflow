@@ -383,9 +383,9 @@ def budget(need: dict, host_mib: int, swap_mib: int, driver: str = "systemd", *,
     out["INGEST_CAPACITY_READINGS_PER_SECOND"] = str(point.rate)
     out.update({k: str(v) for k, v in counts.items()})
     out.update(admission(model, point, processors))
-    # The edge's processor weight (ADR-0051 dec 7, ADR-0052 dec 8): on a single host, where it shares the
-    # processors with the platform, the largest at which the admitted readings keep the capacity.
-    out["INGESTION_EDGE_CPU_SHARES"] = str(round(point.allot[model["ingest"]["edge"]].weight * 1024))
+    # Each weighted part's processor share per service, from the allotment (ADR-0053 dec 4): the edge's the
+    # largest at which the admitted readings keep the capacity (ADR-0051 dec 7, ADR-0052 dec 8).
+    out.update(processor_shares(model, point.allot))
     out["NOTEBOOK_SESSION_CAPACITY"] = str(pool // least["authoring"])
     return out
 
@@ -511,6 +511,14 @@ def write_chart(values: pathlib.Path, need: dict, env: pathlib.Path | None = Non
     else:
         text = text.rstrip("\n") + "\n\n" + block + "\n"
     values.write_text(text)
+
+
+def processor_shares(model: dict, allot: dict) -> dict[str, str]:
+    """Each part that names a `shares_var`: its services' processor share, its weight in the allotment over its
+    services, in the kernel's units (1024 = one service's default). At least 2, the least Docker takes: 0 would
+    read as unset, the default 1024, and make the lightest part as heavy as any."""
+    return {p["shares_var"]: str(max(2, round(allot[name].weight / len(p["services"]) * 1024)))
+            for name, p in model["parts"].items() if "shares_var" in p}
 
 
 def write_block(env: pathlib.Path, values: dict) -> None:
