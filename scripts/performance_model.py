@@ -1027,7 +1027,8 @@ CONTROLLER_SECTIONS = ("criteria", "latency", "pool")
 def controller_model(model: dict, host: Host, allot: dict) -> dict:
     """The system model and parameters the platform supplies to its controller, in the controller's form:
     each part's kind and parameters, its memory joined from the budget, the host and the allotment the
-    deployment is written with. Nothing in it is kept by hand; it is written from this model at a point."""
+    deployment is written with, and the range the parameters were checked over. Nothing in it is kept by
+    hand; it is written from this model at a point."""
     parts = {}
     for k, p in model["parts"].items():
         q = {n: v for n, v in p.items() if isinstance(v, (int, float, bool)) and n not in ("path", "measured")}
@@ -1046,6 +1047,13 @@ def controller_model(model: dict, host: Host, allot: dict) -> dict:
                 "parts": parts,
                 "allotment": {k: {n: getattr(a, n) for n in CONTROLLER_ALLOTMENT if getattr(a, n) is not None}
                               for k, a in allot.items()}})
+    if "checked" in model:
+        # The range the parameters were checked over: outside it the controller does not steer (ADR-0054 dec 3).
+        c = model["checked"]
+        by_var = {p["var"]: k for k, p in model["parts"].items() if "var" in p}
+        out["identified"] = {"checked": {
+            **{n: c[n] for n in ("processors_min", "processors_max", "rate_max", "new_connections_max") if n in c},
+            "processes": {by_var[v]: int(n) for v, n in c.get("processes", {}).items() if v in by_var}}}
     return out
 
 

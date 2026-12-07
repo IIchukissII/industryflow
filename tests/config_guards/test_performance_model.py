@@ -405,3 +405,9 @@ def test_the_platforms_own_model_exports_whole():
     json.dumps(out, allow_nan=False)
     assert all(p["kind"] in ("edge", "path", "consumer") for p in out["parts"].values())
     assert all("memory_base_mib" in p for p in out["parts"].values())
+    c = out["identified"]["checked"]
+    assert (c["processors_min"], c["processors_max"], c["rate_max"]) == (
+        m["checked"]["processors_min"], m["checked"]["processors_max"], m["checked"]["rate_max"])
+    var = {p["var"]: k for k, p in m["parts"].items() if "var" in p}
+    assert c["processes"] == {var[v]: n for v, n in m["checked"]["processes"].items()}
+    assert set(c["processes"]) <= set(out["parts"])
