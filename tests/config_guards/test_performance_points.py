@@ -135,9 +135,13 @@ def test_the_edges_connections_are_predicted(predicted, role):
 
 def test_the_checked_range_is_the_points_own():
     """The range the model was checked over is the one its points span (ADR-0054 dec 3): the rate and the
-    processors taken by load beside the platform (busy loops) the controller may steer up to."""
+    processors taken by load beside the platform (busy loops) and the rate measured with it, and each part's
+    process count, the controller may steer up to."""
     c = pm.load()["checked"]
     assert c["rate_max"] == max(p["rate"] for p in POINTS)
     assert c["busy_max"] == max(p["busy_loops"] for p in POINTS)
+    assert c["busy_rate_max"] == max(p["rate"] for p in POINTS if p["busy_loops"])
+    assert c["processes"] == {"INGESTION_WORKERS": max(p["ingestion_workers"] for p in POINTS),
+                              "ALERT_DETECTOR_WORKERS": max(p["detector_workers"] for p in POINTS)}
     assert c["processors_min"] == min(p["processors"] for p in POINTS)
     assert c["processors_max"] == max(p["processors"] for p in POINTS)

@@ -1055,7 +1055,8 @@ def controller_model(model: dict, host: Host, allot: dict) -> dict:
     if unknown:
         raise ValueError(f"[checked.processes] {unknown}: no part carries these counts")
     out["identified"] = {"checked": {
-        **{n: c[n] for n in ("processors_min", "processors_max", "rate_max", "new_connections_max", "busy_max")},
+        **{n: c[n] for n in ("processors_min", "processors_max", "rate_max", "new_connections_max", "busy_max",
+                         "busy_rate_max")},
         "processes": {k: int(counts[p["var"]]) for k, p in model["parts"].items() if p.get("var") in counts}}}
     return out
 
