@@ -1582,9 +1582,12 @@ services:
     command:
       - '--housekeeping_interval=30s'
       - '--docker_only=true'
-      # An allowlist: the groups the dashboards, alerts and the ops agent read. A --disable_metrics list
-      # replaces cAdvisor's default one and turns its TCP, UDP and process series back on.
-      - '--enable_metrics=cpu,memory,network,oom_event'
+      # An allowlist: the groups the dashboards, alerts and the ops agent read, and each container's
+      # pressure, its processor and memory wait, states the running deployment's observer reads (ADR-0054
+      # dec 1); its io pressure is filled only with diskIO, left out here, so those series read 0 and mean
+      # nothing. A
+      # --disable_metrics list replaces cAdvisor's default one and turns its TCP, UDP and process series back on.
+      - '--enable_metrics=cpu,memory,network,oom_event,pressure'
 
   # Node Exporter - System metrics
   node-exporter:
