@@ -131,3 +131,13 @@ def test_the_edges_connections_are_predicted(predicted, role):
               for pt, last in rows if served(last)]
     rms = rms_of(errors, role)
     assert rms <= CONNECTIONS_LOG_RMS[role], f"{role}: {rms:.3f} ({len(rows) - len(errors)} not served in the model)"
+
+
+def test_the_checked_range_is_the_points_own():
+    """The range the model was checked over is the one its points span (ADR-0054 dec 3): the rate and the
+    processors taken by load beside the platform (busy loops) the controller may steer up to."""
+    c = pm.load()["checked"]
+    assert c["rate_max"] == max(p["rate"] for p in POINTS)
+    assert c["busy_max"] == max(p["busy_loops"] for p in POINTS)
+    assert c["processors_min"] == min(p["processors"] for p in POINTS)
+    assert c["processors_max"] == max(p["processors"] for p in POINTS)

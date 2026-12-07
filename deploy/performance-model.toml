@@ -24,8 +24,9 @@
 #              at most max_per_rate per reading/s offered (the clients' own limit); a connection no request uses
 #              closes after lifetime_s idle; each new one a handshake at the edge (work_connection). Measured
 #              with the edge's keepalive 1.5 s and clients of 60 readings/s and 64 connections each.
-# [checked]    the processors, rates, new connections per second and process counts the model was checked
-#              over; outside them a result is an extrapolation.
+# [checked]    the processors, rates, new connections per second, processors taken by load beside the platform
+#              (busy_max: busy loops) and process counts the model was checked over; outside them a result is
+#              an extrapolation.
 # [parts.<p>]  services: the budget's services the part is. Processors (reference host): rest, rest_per_process
 #              (each process beyond the first), rest_per_ingest_process, on (while it has input, given way when the
 #              host is short), work (per reading), work_refused, work_connection (per new connection), batch (per
@@ -93,6 +94,7 @@ processors_min = 4
 processors_max = 4
 rate_max = 900
 new_connections_max = 0
+busy_max = 2
 measured = 2026-12-05
 
 [checked.processes]
