@@ -291,6 +291,19 @@ def test_the_pools_swap_is_what_the_platforms_cold_parts_leave():
     assert host_memory.budget(NEED, LARGE_HOST_MIB, 0, processors=CPUS)["NOTEBOOK_SWAP_SHARE_MIB"] == "0"
 
 
+def test_a_process_run_services_state_counts_its_processes_once():
+    """The memory state at an allotment already holds its processes (ADR-0050 dec 9, ADR-0051 dec 7): the
+    need the pool sees for that count is the state, not the state with the processes added again."""
+    model = host_memory.performance_model.load()
+    point, _ = host_memory.evaluate(NEED, model, LARGE_HOST_MIB, LARGE_SWAP_MIB, processors=CPUS, speed=1.0)
+    allot = copy.deepcopy(point.allot)
+    p = NEED["services"]["ingestion-service"]["processes"]
+    allot["ingestion-service"].processes = int(p["measured_processes"]) + 2
+    allot["ingestion-service"].memory_state_mib = 300.0
+    need = host_memory.counted(host_memory.state_need(NEED, model, allot), {p["var"]: allot["ingestion-service"].processes})
+    assert need["services"]["ingestion-service"]["resident_mib"] == pytest.approx(300.0)
+
+
 def test_the_pools_cgroup_follows_dockers_driver():
     """Under systemd a slice, which systemd nests by its name; under cgroupfs a path of its own."""
     assert host_memory.budget(NEED, LARGE_HOST_MIB, LARGE_SWAP_MIB, "systemd", processors=CPUS)["NOTEBOOK_CGROUP_PARENT"].endswith(".slice")

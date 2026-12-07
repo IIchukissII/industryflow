@@ -269,14 +269,18 @@ def processes(need: dict, capacity: int) -> dict:
 
 def state_need(need: dict, model: dict, allot: dict | None) -> dict:
     """``need`` with each service the model holds alone taking its memory state at the chosen allotment: what
-    its rate, its queue and its connections add to its measured need (ADR-0051 dec 1, 7)."""
+    its rate, its queue and its connections add to its measured need (ADR-0051 dec 1, 7). The state holds the
+    allotment's processes; a process-run service's is taken at its measured count, which ``counted`` adds to."""
     if not allot:
         return need
     services = dict(need["services"])
     for k, p in model["parts"].items():
         if len(p["services"]) == 1 and p["services"][0] in services and allot[k].memory_state_mib is not None:
             name = p["services"][0]
-            services[name] = {**services[name], "resident_mib": allot[k].memory_state_mib}
+            procs = services[name].get("processes")
+            more = (allot[k].processes - int(procs["measured_processes"])) if procs else 0
+            per = float(procs.get("resident_per_process_mib", 0.0)) if procs else 0.0
+            services[name] = {**services[name], "resident_mib": allot[k].memory_state_mib - more * per}
     return {**need, "services": services}
 
 
