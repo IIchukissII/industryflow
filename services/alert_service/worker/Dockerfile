@@ -6,13 +6,6 @@ FROM python:3.14-slim
 
 WORKDIR /app
 
-# Install system dependencies
-RUN apt-get update && apt-get install -y \
-    gcc \
-    g++ \
-    libpq-dev \
-    && rm -rf /var/lib/apt/lists/*
-
 # Copy requirements from parent directory
 COPY requirements.txt .
 
@@ -24,8 +17,9 @@ COPY requirements.txt .
 ARG SECURITY_REFRESH=unset
 RUN echo "security refresh: ${SECURITY_REFRESH}" && pip install --no-cache-dir --upgrade pip
 
-# Install Python dependencies
-RUN pip install --no-cache-dir -r requirements.txt
+# Python dependencies, from wheels only: the image holds no compiler or headers, so a dependency that would
+# need building fails the build here rather than pulling a toolchain into the runtime image.
+RUN pip install --no-cache-dir --only-binary=:all: -r requirements.txt
 
 # The platform's shared tenant-naming and window contract (libs/industryflow_contracts; ADR-0003
 # dec 5-7, ADR-0006 dec 7), supplied as the named build context `contracts`.
