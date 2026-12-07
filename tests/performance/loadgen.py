@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""Open-loop load generator for the device ingest edge (docs/operations/capacity.md).
+"""Open-loop load generator for the device ingest edge (ADR-0051 dec 3).
 
 Sends --rate readings/s for --duration s through the mTLS edge, one reading per request, round-robin
 over the sensors in --sensor-map (a JSON object of name -> sensor UUID in the device's tenant). Reading

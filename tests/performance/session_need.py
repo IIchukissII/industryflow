@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""A notebook session's measured need (docs/operations/capacity.md#a-notebook-session, ADR-0050 dec 5),
+"""A notebook session's measured need (ADR-0050 dec 5),
 from a log of sample_memory.sh taken each second, as the lines of deploy/host-memory.toml.
 
     session_need.py LOG --container NAME --profile authoring|analytics --reclaimed EPOCH

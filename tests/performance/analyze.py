@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""Summarize a sample_host.sh log between two epoch seconds (docs/operations/capacity.md).
+"""Summarize a sample_host.sh log between two epoch seconds (ADR-0051 dec 3).
 
 Usage: analyze.py <sample.log> <load_start_epoch> <load_end_epoch>
 Prints host CPU, memory and swap over the window, swap at its start and end, and the containers that
