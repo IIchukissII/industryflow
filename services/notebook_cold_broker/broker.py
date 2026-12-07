@@ -149,7 +149,7 @@ def main() -> None:  # pragma: no cover - cluster-bound entry point
 
     app = build_app(store, _S3ColdStore())
     uvicorn.run(app, host=os.environ.get("COLD_BROKER_HOST", "0.0.0.0"),
-                port=int(os.environ.get("COLD_BROKER_PORT", "5060")))
+                port=int(os.environ.get("COLD_BROKER_PORT", "5060")), lifespan="on")
 
 
 if __name__ == "__main__":  # pragma: no cover

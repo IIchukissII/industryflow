@@ -52,4 +52,4 @@ ENV PROMETHEUS_MULTIPROC_DIR=/tmp/prometheus-multiproc
 # a new commit rebuilds no earlier layer.
 ARG INDUSTRYFLOW_REVISION=unknown
 ENV INDUSTRYFLOW_REVISION=${INDUSTRYFLOW_REVISION}
-CMD ["sh", "-c", "rm -rf \"$PROMETHEUS_MULTIPROC_DIR\" && mkdir -p \"$PROMETHEUS_MULTIPROC_DIR\" && exec uvicorn main:app --host 0.0.0.0 --port 8003 --workers \"${INGESTION_WORKERS:?the deployment derives it: scripts/host-memory.py, ADR-0050 dec 9}\" --no-access-log"]
+CMD ["sh", "-c", "rm -rf \"$PROMETHEUS_MULTIPROC_DIR\" && mkdir -p \"$PROMETHEUS_MULTIPROC_DIR\" && exec uvicorn main:app --lifespan on --host 0.0.0.0 --port 8003 --workers \"${INGESTION_WORKERS:?the deployment derives it: scripts/host-memory.py, ADR-0050 dec 9}\" --no-access-log"]
