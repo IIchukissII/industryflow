@@ -90,7 +90,7 @@ def test_a_jvms_heap_is_its_live_set_and_its_need_was_measured_with_that_heap():
         derived = int(re.search(r"(\d+)m$", value).group(1))
         assert derived == int(heap["measured_heap_mib"]), (
             f"{name}: the heap is {derived} MiB, its need was measured with {heap['measured_heap_mib']} MiB; "
-            "measure the need again (docs/operations/capacity.md#the-jvms-heaps)")
+            "measure the need again (ADR-0050 dec 8)")
 
 
 def test_on_the_floor_host_every_process_count_is_one_its_need_was_measured_with():
@@ -109,7 +109,7 @@ def test_on_the_floor_host_every_process_count_is_one_its_need_was_measured_with
             measured.add(int(p["measured_processes"]) + 1)
         assert int(written[p["var"]]) in measured, (
             f"{name}: the floor host gets {written[p['var']]} processes, its need was measured with "
-            f"{sorted(measured)}; measure the need again (docs/operations/capacity.md)")
+            f"{sorted(measured)}; measure the need again (ADR-0050 dec 9)")
 
 
 def test_a_process_more_holds_its_measured_part():
