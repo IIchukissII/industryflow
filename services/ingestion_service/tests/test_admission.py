@@ -9,6 +9,8 @@ from the tenants' caps, and never queued; the paths that are not the device writ
 load; a freed place admits the next reading.
 """
 import asyncio
+import json
+import time
 import os
 
 import httpx
@@ -93,6 +95,37 @@ def test_the_service_holds_its_derived_share():
     [mw] = [m for m in main.app.user_middleware if m.cls is admission.Admission]
     assert mw.kwargs["share"] == int(os.environ["INGESTION_IN_FLIGHT_PER_PROCESS"])
     assert mw.kwargs["retry_after"] == int(os.environ["INGESTION_RETRY_AFTER_SECONDS"])
+    assert mw.kwargs["processes"] == main.settings.INGESTION_WORKERS
+    assert mw.kwargs["control"] == main.settings.INGESTION_IN_FLIGHT_CONTROL
+
+
+def test_a_controlled_bound_in_force_refuses_past_it(tmp_path):
+    path = tmp_path / "admission.json"
+    path.write_text(json.dumps({"value": 1, "until": time.time() + 60}))
+    release, entered = asyncio.Event(), []
+    app = admission.Admission(_held_app(release, entered), share=5, retry_after=1, processes=1, control=str(path))
+
+    async def run():
+        statuses = []
+
+        async def send(m):
+            if m["type"] == "http.response.start":
+                statuses.append(m["status"])
+        scope = {"type": "http", "method": "POST", "path": "/ingest"}
+        first = asyncio.create_task(app(scope, None, send))
+        await _until(lambda: entered)
+        await app(scope, None, send)
+        release.set()
+        await first
+        return statuses
+    assert asyncio.run(run()) == [503, 202]
+
+
+@pytest.mark.parametrize("value", ["", "0", "-1", "two"])
+def test_an_unusable_process_count_stops_the_service(monkeypatch, value):
+    monkeypatch.setenv("INGESTION_WORKERS", value)
+    with pytest.raises(RuntimeError, match="INGESTION_WORKERS"):
+        config.Settings()
 
 
 @pytest.mark.parametrize("value", ["", "0", "-3", "many"])
@@ -164,3 +197,101 @@ def test_a_starting_worker_holds_no_reading_in_flight():
     admission.IN_FLIGHT.set(7)
     admission.Admission(None, share=2, retry_after=1)
     assert admission.IN_FLIGHT._value.get() == 0
+
+
+# The bound as a controller's input (ADR-0054 dec 2, 3, 5, 7)
+
+class _Clocks:
+    def __init__(self):
+        self.t, self.m = 1000.0, 0.0
+
+
+def _share(tmp_path, evaluated=100, processes=4):
+    from admission import Share
+    c = _Clocks()
+    path = tmp_path / "admission.json"
+    return Share(evaluated, processes, str(path), clock=lambda: c.t, monotonic=lambda: c.m), path, c
+
+
+def test_the_controlled_bound_is_shared_over_the_processes_never_above_the_evaluated_share(tmp_path):
+    s, path, c = _share(tmp_path)
+    assert s.current() == 100                                   # no file: the evaluated share
+    path.write_text(json.dumps({"value": 200, "until": 1100}))
+    c.m += 1
+    assert s.current() == 50                                    # 200 over 4 processes
+    path.write_text(json.dumps({"value": 197, "until": 1100}))
+    c.m += 1
+    assert s.current() == 50                                    # rounded up, as the evaluation rounds it
+    path.write_text(json.dumps({"value": 10_000, "until": 1100}))
+    c.m += 1
+    assert s.current() == 100                                   # never above the evaluated share
+    path.write_text(json.dumps({"value": 1, "until": 1100}))
+    c.m += 1
+    assert s.current() == 1                                     # at least 1
+    path.write_text(json.dumps({"value": 1, "until": None}))
+    c.m += 1
+    assert s.current() == 100                                   # no end: a return, never a value held forever
+
+
+def test_the_controlled_bound_lapses_at_its_end_and_on_a_file_out_of_form(tmp_path):
+    s, path, c = _share(tmp_path)
+    path.write_text(json.dumps({"value": 200, "until": 1100}))
+    assert s.current() == 50
+    path.write_text(json.dumps({"value": 200, "until": 1000 + admission.MAX_HOLD_S + 1}))
+    c.m += 1
+    assert s.current() == 100                                   # held longer than a controller renews: refused
+    path.write_text(json.dumps({"value": 200, "until": 1100}))
+    c.m += 1
+    assert s.current() == 50
+    for body in ('{"value": "x", "until": 1100}', '{"value": 200}x', '[200]', '{"value": true, "until": 1100}',
+                 '{"value": 200, "until": "soon"}', '{"value": NaN, "until": 1100}', '{"value": 200}',
+                 '{"value": 200, "until": null}', '{"value": 200, "until": Infinity}', '{"value": 200, "until": NaN}',
+                 '{"value": 0, "until": 1100}', '{"value": -5, "until": 1100}', '{"value": 200, "until": 1e300}'):
+        path.write_text(json.dumps({"value": 200, "until": 1100}))
+        c.m += 1
+        assert s.current() == 50
+        path.write_text(body)
+        c.m += 1
+        assert s.current() == 100, body
+    path.write_text(json.dumps({"value": 200, "until": 1100}))
+    c.m += 1
+    assert s.current() == 50
+    c.t, c.m = 1100.0, c.m + 1
+    assert s.current() == 100                                   # past its end: the evaluated share
+    path.unlink()
+    c.m += 1
+    assert s.current() == 100
+
+
+def test_the_control_file_is_read_at_most_once_a_second(tmp_path):
+    s, path, c = _share(tmp_path)
+    path.write_text(json.dumps({"value": 200, "until": 1100}))
+    assert s.current() == 50
+    path.write_text(json.dumps({"value": 40, "until": 1100}))
+    c.m += 0.5
+    assert s.current() == 50
+    c.m += 0.5
+    assert s.current() == 10
+
+
+def test_without_a_control_file_the_evaluated_share_holds(tmp_path):
+    from admission import Share
+    s = Share(100, 4, None)
+    assert s.current() == 100
+
+
+def test_the_bound_gauge_shows_a_lapse_on_a_scrape_with_no_readings_arriving(tmp_path):
+    path = tmp_path / "admission.json"
+    path.write_text(json.dumps({"value": 2, "until": time.time() + 60}))
+    seen = []
+
+    async def inner(scope, receive, send):
+        seen.append(scope["path"])
+    app = admission.Admission(inner, share=5, retry_after=1, processes=1, control=str(path))
+    scrape = {"type": "http", "method": "GET", "path": "/metrics"}
+    asyncio.run(app(scrape, None, None))
+    assert app.share.value == 2
+    path.unlink()
+    app.share.checked -= 1
+    asyncio.run(app(scrape, None, None))
+    assert app.share.value == 5 and seen == ["/metrics", "/metrics"]
