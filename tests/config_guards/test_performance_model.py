@@ -273,6 +273,16 @@ def test_the_evaluation_gives_the_edge_only_a_checked_weight():
     assert 0.25 <= point.allot["edge"].weight <= 1.0 and point.allot["edge"].weight in pm.EDGE_WEIGHTS
 
 
+
+def test_where_no_checked_weight_carries_the_rate_the_edge_keeps_one_never_an_unchecked_one():
+    # A target past what the host carries at any weight: the edge falls back inside its checked range, never to a
+    # weight no point was measured at (dec 6); with no listed weight inside the range, both its ends are tried.
+    h = pm.Host(1, 1.0, 8192, 4096)
+    for m, lo, hi in ((model(), 1.0, 1.0), (model(checked__weights={"edge": [0.3, 0.45]}), 0.3, 0.45)):
+        a = pm.allotment(m, {"W": 1}, h)
+        w = pm.edge_weight(m, h, a, 100_000, 300_000)
+        assert lo <= w <= hi
+
 def _edge(m, keepalive):
     a = pm.allotment(m, {"W": 1}, pm.Host(4))
     a["edge"].keepalive_s = keepalive

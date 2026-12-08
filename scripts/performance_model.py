@@ -864,13 +864,14 @@ EDGE_WEIGHTS = (0.06, 0.12, 0.25, 0.5, 1.0, 2.0, 4.0, 8.0)
 def edge_weight(model: dict, host: Host, allot: dict, rate: int, overload: float) -> float:
     """The least of the edge's processor weights at which, with the clients offering ``overload``, it takes
     all of it and the ingest path still admits ``rate``; else the largest at which the ingest path admits
-    ``rate``, the rest of the overload waiting outside. Only weights the model was checked at (dec 6): how the
-    kernel shares the processors at another is a prediction never measured."""
+    ``rate``, the rest of the overload waiting outside; else the largest checked. Only weights the model was
+    checked at (dec 6): how the kernel shares the processors at another is a prediction never measured. The
+    listed weights inside the checked range are tried, and its ends."""
     edge, ingest = model["ingest"]["edge"], model["ingest"]["part"]
     trial = copy.deepcopy(allot)
     kept = []
     lo, hi = checked_weights(model)[edge]
-    for w in [w for w in EDGE_WEIGHTS if lo <= w <= hi] or [lo]:
+    for w in sorted({w for w in EDGE_WEIGHTS if lo <= w <= hi} | {lo, hi}):
         trial[edge].weight = w
         tail = run(model, host, trial, overload)[SETTLE // 2:]
         served = sum(s.parts[ingest].served for s in tail) / len(tail)
@@ -879,7 +880,7 @@ def edge_weight(model: dict, host: Host, allot: dict, rate: int, overload: float
         if all(s.outside <= 1e-6 * overload for s in tail):
             return w
         kept.append(w)
-    return kept[-1] if kept else EDGE_WEIGHTS[0]
+    return kept[-1] if kept else hi
 
 
 def unsized(model: dict, host: Host, procs: dict, keepalive: float, retry: int) -> tuple[dict, int, str]:
