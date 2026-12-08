@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import copy
 import json
+import pathlib
 import math
 import sys
 
@@ -483,3 +484,28 @@ def test_the_controllers_model_never_leaves_out_its_checked_range():
     stray = {**m, "checked": {**m["checked"], "processes": {**m["checked"]["processes"], "NO_SUCH_WORKERS": 2}}}
     with pytest.raises(ValueError, match="NO_SUCH_WORKERS"):
         pm.controller_model(stray, h, allot)
+
+
+def test_the_controllers_model_carries_a_manifest_of_where_it_came_from():
+    m = pm.load()
+    h = pm.Host(4, 1.0, 7765, 4095)
+    out = pm.controller_model(m, h, pm.allotment(m, {"INGESTION_WORKERS": 3, "ALERT_DETECTOR_WORKERS": 3}, h))
+    man = pm.controller_manifest(out, "877ff0c3", "scripts/host-memory.py at 877ff0c3", "2026-12-08T17:44:03Z")
+    assert set(man) == {"system", "system_version", "produced_by", "produced_at", "checked", "errors", "parent"}
+    assert man["system_version"] == "877ff0c3" and man["checked"] == out["identified"]["checked"]
+    assert man["parent"] is None and man["errors"] == {}
+    json.dumps(man, allow_nan=False)
+
+
+def test_the_model_is_written_before_its_manifest_each_whole(tmp_path, monkeypatch):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("host_memory", ROOT / "scripts" / "host-memory.py")
+    hm = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(hm)
+    order = []
+    real = hm.os.replace
+    monkeypatch.setattr(hm.os, "replace", lambda a, b: (order.append(pathlib.Path(b).name), real(a, b)))
+    hm.write_controller_model(tmp_path / "model.json", {"m": 1}, {"system_version": "x"})
+    assert order == ["model.json", "model.json.manifest"]
+    assert json.loads((tmp_path / "model.json.manifest").read_text()) == {"system_version": "x"}
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["model.json", "model.json.manifest"]

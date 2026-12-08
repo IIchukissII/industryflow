@@ -49,6 +49,7 @@ not fit the host's memory, naming what the host lacks.
 from __future__ import annotations
 
 import argparse
+import datetime
 import json
 import math
 import os
@@ -559,6 +560,15 @@ def write_block(env: pathlib.Path, values: dict) -> None:
     env.write_text((kept + "\n\n" if kept else "") + block + "\n")
 
 
+def write_controller_model(path: pathlib.Path, out: dict, manifest: dict) -> None:
+    """The model, then its manifest, each written whole by a rename: a manifest a reader sees unchanged across
+    its read of the model is that model's."""
+    for target, body in ((path, out), (path.with_name(path.name + ".manifest"), manifest)):
+        part = target.with_name(f".{target.name}.part")
+        part.write_text(json.dumps(body, indent=1, sort_keys=True) + "\n")
+        os.replace(part, target)
+
+
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--env", default=str(ROOT / ".env"))
@@ -571,10 +581,15 @@ def main() -> int:
     p.add_argument("--print", action="store_true", help="print the budget, write nothing")
     p.add_argument("--helm", action="store_true", help="write the chart's measuredResources block instead")
     p.add_argument("--controller-model", metavar="FILE",
-                   help="also write the controller's model at the chosen point (ADR-0054 dec 7), as JSON")
+                   help="also write the controller's model at the chosen point (ADR-0054 dec 7), as JSON, and its "
+                        "manifest in FILE.manifest")
+    p.add_argument("--system-version", metavar="REVISION",
+                   help="with --controller-model: the revision the model describes, as the services report it")
     p.add_argument("--profiles", action="store_true",
                    help="print the running profiles COMPOSE_PROFILES names, one per line, and write nothing")
     a = p.parse_args()
+    if a.controller_model and not a.system_version:
+        p.error("--controller-model: --system-version, the revision the model describes")
     need = tomllib.loads(NEED.read_text())
     if a.helm:
         # The objective and the fleet the chart's operator gives, as a host's are read (ADR-0051 dec 4).
@@ -637,8 +652,14 @@ def main() -> int:
                   f"({SYSTEM_MODEL.relative_to(ROOT)})", file=sys.stderr)
         if a.controller_model:
             out = performance_model.controller_model(model, machine, point.allot)
-            pathlib.Path(a.controller_model).write_text(json.dumps(out, indent=1, sort_keys=True) + "\n")
-            print(f"host-memory: the controller's model in {a.controller_model}", file=sys.stderr)
+            head = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True,
+                                  check=True).stdout.strip()
+            manifest = performance_model.controller_manifest(
+                out, a.system_version, f"scripts/host-memory.py at {head}",
+                datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+            write_controller_model(pathlib.Path(a.controller_model), out, manifest)
+            print(f"host-memory: the controller's model in {a.controller_model}, its manifest beside it",
+                  file=sys.stderr)
         if a.print:
             print("\n".join(f"{k}={v}" for k, v in values.items()))
         else:
