@@ -864,11 +864,13 @@ EDGE_WEIGHTS = (0.06, 0.12, 0.25, 0.5, 1.0, 2.0, 4.0, 8.0)
 def edge_weight(model: dict, host: Host, allot: dict, rate: int, overload: float) -> float:
     """The least of the edge's processor weights at which, with the clients offering ``overload``, it takes
     all of it and the ingest path still admits ``rate``; else the largest at which the ingest path admits
-    ``rate``, the rest of the overload waiting outside."""
+    ``rate``, the rest of the overload waiting outside. Only weights the model was checked at (dec 6): how the
+    kernel shares the processors at another is a prediction never measured."""
     edge, ingest = model["ingest"]["edge"], model["ingest"]["part"]
     trial = copy.deepcopy(allot)
     kept = []
-    for w in EDGE_WEIGHTS:
+    lo, hi = checked_weights(model)[edge]
+    for w in [w for w in EDGE_WEIGHTS if lo <= w <= hi] or [lo]:
         trial[edge].weight = w
         tail = run(model, host, trial, overload)[SETTLE // 2:]
         served = sum(s.parts[ingest].served for s in tail) / len(tail)
@@ -1051,16 +1053,33 @@ def gradient(model: dict, host: Host, point: Evaluation, sessions_for=None, need
 
 def extrapolated(model: dict, host: Host, rate: int, allot: dict | None = None) -> bool:
     """Whether a prediction lies outside what the model was checked over (dec 6): the processors, the rate,
-    the new connections per second the edge takes when the fleet opens one per reading, and each part's
-    processes past the count it was checked at."""
+    the new connections per second the edge takes when the fleet opens one per reading, each part's
+    processes past the count it was checked at, and each part's processor weight outside those it was checked
+    at."""
     c = model["checked"]
     new = rate * (new_connection_share(model, allot) if allot else 0.0)
     counts = c.get("processes", {})
     past = allot is not None and any(
         k in allot and allot[k].processes > int(counts.get(p["var"], allot[k].processes))
         for k, p in model["parts"].items() if "var" in p)
+    weighed = allot is not None and any(
+        k in allot and not lo - 1e-9 <= allot[k].weight <= hi + 1e-9 for k, (lo, hi) in checked_weights(model).items())
     return not (c["processors_min"] <= host.processors <= c["processors_max"] and rate <= c["rate_max"]
-                and new <= c["new_connections_max"]) or past
+                and new <= c["new_connections_max"]) or past or weighed
+
+
+def checked_weights(model: dict) -> dict[str, tuple[float, float]]:
+    """Each part's processor weights the model was checked at: those ``[checked.weights]`` names, measured, else
+    the one the reference deployment ran it with (its share's kernel weight)."""
+    named = model["checked"].get("weights", {})
+    unknown = sorted(set(named) - set(model["parts"]))
+    if unknown:
+        raise ValueError(f"[checked.weights] {unknown}: no such part")
+    out = {}
+    for k, p in model["parts"].items():
+        lo, hi = named.get(k, (p.get("weight", 1.0), p.get("weight", 1.0)))
+        out[k] = (float(lo), float(hi))
+    return out
 
 
 # --- the controller's model (ADR-0054 dec 7) ---------------------------------------------------------------
@@ -1092,8 +1111,8 @@ def controller_model(model: dict, host: Host, allot: dict) -> dict:
                 "parts": parts,
                 "allotment": {k: {n: getattr(a, n) for n in CONTROLLER_ALLOTMENT if getattr(a, n) is not None}
                               for k, a in allot.items()}})
-    # The range the parameters were checked over, the load beside the platform included: outside it the controller
-    # does not steer (ADR-0054 dec 3).
+    # The range the parameters were checked over, the load beside the platform and the parts' weights included:
+    # outside it the controller does not steer (ADR-0054 dec 3).
     c = model["checked"]
     counts = c.get("processes", {})
     unknown = sorted(set(counts) - {p["var"] for p in model["parts"].values() if "var" in p})
@@ -1102,7 +1121,8 @@ def controller_model(model: dict, host: Host, allot: dict) -> dict:
     out["identified"] = {"checked": {
         **{n: c[n] for n in ("processors_min", "processors_max", "rate_max", "new_connections_max", "busy_max",
                          "busy_rate_max")},
-        "processes": {k: int(counts[p["var"]]) for k, p in model["parts"].items() if p.get("var") in counts}}}
+        "processes": {k: int(counts[p["var"]]) for k, p in model["parts"].items() if p.get("var") in counts},
+        "weights": {k: list(w) for k, w in checked_weights(model).items()}}}
     return out
 
 

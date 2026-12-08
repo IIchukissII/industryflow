@@ -251,6 +251,28 @@ def test_processes_past_the_checked_count_are_an_extrapolation():
     assert pm.extrapolated(m, pm.Host(4), 500, pm.allotment(m, {"W": 3}, pm.Host(4)))
 
 
+def test_a_weight_outside_the_checked_ones_is_an_extrapolation():
+    """ADR-0051 dec 6: how the kernel shares the processors at a weight the model was not checked at is not
+    measured; a part not named in [checked.weights] was checked only at its reference weight."""
+    m = model()
+    a = pm.allotment(m, {"W": 1}, pm.Host(4))
+    assert not pm.extrapolated(m, pm.Host(4), 500, a)
+    a["edge"].weight = 0.12
+    assert pm.extrapolated(m, pm.Host(4), 500, a)
+    assert not pm.extrapolated(model(checked__weights={"edge": [0.06, 1.0]}), pm.Host(4), 500, a)
+    with pytest.raises(ValueError, match="no_such_part"):
+        pm.checked_weights(model(checked__weights={"no_such_part": [1.0, 1.0]}))
+
+
+def test_the_evaluation_gives_the_edge_only_a_checked_weight():
+    h = pm.Host(4, 1.0, 8192, 4096)
+    point, _ = pm.evaluate(model(), h, lambda procs, allot: 3 - procs["W"])
+    assert point.allot["edge"].weight == 1.0 and not pm.extrapolated(model(), h, point.rate, point.allot)
+    wide = model(checked__weights={"edge": [0.25, 1.0]})
+    point, _ = pm.evaluate(wide, h, lambda procs, allot: 3 - procs["W"])
+    assert 0.25 <= point.allot["edge"].weight <= 1.0 and point.allot["edge"].weight in pm.EDGE_WEIGHTS
+
+
 def _edge(m, keepalive):
     a = pm.allotment(m, {"W": 1}, pm.Host(4))
     a["edge"].keepalive_s = keepalive
@@ -433,6 +455,8 @@ def test_the_platforms_own_model_exports_whole():
     assert c["processes"] == {k: m["checked"]["processes"][p["var"]] for k, p in m["parts"].items()
                               if p.get("var") in m["checked"]["processes"]}
     assert set(c["processes"]) <= set(out["parts"])
+    assert c["weights"] == {k: list(w) for k, w in pm.checked_weights(m).items()}
+    assert c["weights"]["stream-engines"] == [2 * pm.kernel_weight(256)] * 2
 
 
 def test_the_controllers_model_never_leaves_out_its_checked_range():
