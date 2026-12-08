@@ -180,6 +180,9 @@ def counted(need: dict, counts: dict | None) -> dict:
         if more == 0:
             services[name] = s
             continue
+        if "resident_per_process_mib" not in p or "cold_per_process_mib" not in p:
+            raise ValueError(f"{name}: {counts[p['var']]} processes, its need measured with "
+                             f"{p['measured_processes']} and no part per process: measure it again (ADR-0050 dec 9)")
         services[name] = {**s, "resident_mib": float(s["resident_mib"]) + more * float(p["resident_per_process_mib"]),
                           "cold_mib": max(0.0, float(s["cold_mib"]) + more * float(p["cold_per_process_mib"]))}
     return {**need, "services": services}
@@ -268,15 +271,39 @@ def processes(need: dict, capacity: int) -> dict:
 
 
 def state_need(need: dict, model: dict, allot: dict | None) -> dict:
-    """``need`` with each service the model holds alone taking its memory state at the chosen allotment: what
-    its rate, its queue and its connections add to its measured need (ADR-0051 dec 1, 7)."""
+    """``need`` with each service of a part taking its part's memory state at the chosen allotment: what its
+    rate, its queue and its connections add to the measured need, shared over a part's services by that need
+    (ADR-0051 dec 1, 7). The state holds the allotment's processes; a process-run service's is taken at its
+    measured count, which ``counted`` adds to."""
     if not allot:
         return need
     services = dict(need["services"])
     for k, p in model["parts"].items():
-        if len(p["services"]) == 1 and p["services"][0] in services and allot[k].memory_state_mib is not None:
-            name = p["services"][0]
-            services[name] = {**services[name], "resident_mib": allot[k].memory_state_mib}
+        names = [n for n in p["services"] if n in services]
+        if not names or len(names) != len(p["services"]) or allot[k].memory_state_mib is None:
+            continue
+        if len(names) == 1:
+            name = names[0]
+            procs = services[name].get("processes")
+            more = (allot[k].processes - int(procs["measured_processes"])) if procs else 0
+            if more and "resident_per_process_mib" not in procs:
+                raise ValueError(f"{name}: {allot[k].processes} processes, measured at "
+                                 f"{procs['measured_processes']}, and no part per process: measure it again "
+                                 f"(ADR-0050 dec 9)")
+            per = float(procs["resident_per_process_mib"]) if more else 0.0
+            services[name] = {**services[name], "resident_mib": allot[k].memory_state_mib - more * per}
+            continue
+        # A part of several services: what its state adds to their measured need, shared by that need. Its
+        # processes are not one service's, so a service of it run in processes has no count to take.
+        run = [n for n in names if services[n].get("processes")]
+        if run:
+            raise ValueError(f"part {k}: {', '.join(run)} run in processes, and the part holds several services: "
+                             f"its state has no count per service (ADR-0050 dec 9, ADR-0051 dec 1)")
+        base = sum(float(services[n]["resident_mib"]) for n in names)
+        grown = allot[k].memory_state_mib - base
+        for n in names:
+            share = float(services[n]["resident_mib"]) / base if base > 0 else 1 / len(names)
+            services[n] = {**services[n], "resident_mib": float(services[n]["resident_mib"]) + grown * share}
     return {**need, "services": services}
 
 
@@ -455,7 +482,11 @@ def chart_resources(need: dict, env: pathlib.Path | None = None) -> dict:
     headroom, chart = float(need["headroom"]), need["chart"]
     probe = int(need["probe"]["python_mib"])
     model, point = chart_point(need, env)
-    held_need = state_need(need, model, point.allot)
+    # A pod's processes at the reference rate: a cluster's ingest capacity is not derived (ADR-0050
+    # Deferred), and it carries more with more pods. The ingest path's and the stream's consumers' are
+    # the evaluated point's (ADR-0051 dec 3, ADR-0005 dec 7). Each pod's need is for its count (ADR-0050 dec 9).
+    pod_processes = {**processes(need, int(need["reference"]["readings_per_second"])), **point.states["processes"]}
+    held_need = counted(state_need(need, model, point.allot), {k: int(v) for k, v in pod_processes.items()})
     services = {}
     for name in chart["services"]:
         s = held_need["services"][name]
@@ -468,11 +499,7 @@ def chart_resources(need: dict, env: pathlib.Path | None = None) -> dict:
                      for n, (r, lim) in services.items()},
         "heaps": heaps(need, {n: r for n, (r, _) in services.items()}, reserve_mib(need)),
         "notebookGuarantees": {p: f"{mib}Mi" for p, mib in guarantees(need).items()},
-        # A pod's processes at the reference rate: a cluster's ingest capacity is not derived (ADR-0050
-        # Deferred), and it carries more with more pods. The ingest path's and the stream's consumers' are
-        # the evaluated point's (ADR-0051 dec 3, ADR-0005 dec 7).
-        "processes": {**processes(need, int(need["reference"]["readings_per_second"])),
-                      **point.states["processes"]},
+        "processes": pod_processes,
         # A pod's share of the readings in flight, and what one pod adds to the ingress controller's
         # connections, descriptors and kept-alive upstream connections: the reference deployment's
         # evaluated allotment, as a pod carries the reference rate (ADR-0052 dec 5).
