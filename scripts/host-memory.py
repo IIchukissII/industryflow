@@ -298,7 +298,7 @@ def state_need(need: dict, model: dict, allot: dict | None) -> dict:
         run = [n for n in names if services[n].get("processes")]
         if run:
             raise ValueError(f"part {k}: {', '.join(run)} run in processes, and the part holds several services: "
-                             f"its state has no count per service (ADR-0051 dec 7)")
+                             f"its state has no count per service (ADR-0050 dec 9, ADR-0051 dec 1)")
         base = sum(float(services[n]["resident_mib"]) for n in names)
         grown = allot[k].memory_state_mib - base
         for n in names:
