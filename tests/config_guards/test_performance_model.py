@@ -193,6 +193,27 @@ def test_the_objective_picks_a_point_and_the_gradient_names_what_helps():
     assert g["memory_gib"] > 0
 
 
+def test_the_front_holds_the_sessions_a_lower_rate_leaves():
+    """A configuration whose states leave more sessions at a lower rate gives a point for each (dec 2): the
+    objective ``sessions:N`` chooses from them, and the gradient is judged at the sessions it holds the point
+    to; a part far below its reference rate holds no memory below 0."""
+    m = model()
+    h = pm.Host(2, 1.0, 8192, 4096)
+    leaves = lambda procs, allot, host=h: 1 + (allot["ingest"].bound <= 20) + (allot["ingest"].bound <= 10)
+    point, front = pm.evaluate(m, h, lambda procs, allot: leaves(procs, allot), "sessions:3")
+    assert [p.sessions for p in front] == [1, 2, 3]
+    assert [p.rate for p in front] == sorted((p.rate for p in front), reverse=True)
+    assert point.sessions == 3 and pm.needed(point, "sessions:3") == 3
+    at_three = pm.gradient(m, h, point, leaves, pm.needed(point, "sessions:3"))
+    at_one = pm.gradient(m, h, point, leaves)
+    assert at_three["processor"] < at_one["processor"]
+    by_rate = pm.choose(front, f"rate:{front[1].rate}")
+    assert by_rate.sessions == 2 and pm.needed(by_rate, f"rate:{front[1].rate}") == 2
+    slow = model(parts__ingest__memory_per_rate_kib=1e6)
+    a = pm.allotment(slow, {"W": 1}, h)
+    assert all(ps.memory_mib >= 0 for s in pm.run(slow, h, a, 1) for ps in s.parts.values())
+
+
 def test_faster_processors_carry_more():
     m = model(parts__consumer__wait_s=0.0)
     slow = pm.capacity(m, pm.Host(2, 1.0), pm.allotment(m, {"W": 2}, pm.Host(2)))[0]
