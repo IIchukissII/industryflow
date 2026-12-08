@@ -1127,5 +1127,13 @@ def controller_model(model: dict, host: Host, allot: dict) -> dict:
     return out
 
 
+def controller_manifest(out: dict, system_version: str, produced_by: str, produced_at: str) -> dict:
+    """Where the controller's model ``out`` came from, beside it (ADR-0054 dec 7): the platform and the revision it
+    describes, the generator, when, and the range it was checked over. The parameters carry no held-out errors, so
+    none are named; the controller keeps the version it replaces."""
+    return {"system": "industryflow", "system_version": system_version, "produced_by": produced_by,
+            "produced_at": produced_at, "checked": out["identified"]["checked"], "errors": {}, "parent": None}
+
+
 CONTROLLER_ALLOTMENT = ("processes", "weight", "cpu_limit", "memory_mib", "swap_mib", "bound", "connections",
                         "upstream", "keepalive_s", "retry_after_s")
