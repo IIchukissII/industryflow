@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-# The platform's measured need (ADR-0050; manual: docs/getting-started.md, Resource budget). A service's memory
+# The platform's measured need (ADR-0050 dec 1-3). A service's memory
 # follows its software and its load, not the host: each service's need is a measurement on the reference host,
 # dated, never chosen, in two parts: resident, the pages in use (anon, shmem, kernel, mapped code), which must
 # sit in memory; and cold, the pages held but untouched, which may sit in swap. scripts/host-memory.py derives
@@ -21,9 +21,8 @@
 # [reserve]: what runs beside the containers, measured: the host's own processes (Docker, containerd, the
 #   kernel's own memory outside every cgroup) and the one-shot jobs (the backup); times the headroom. A
 #   container's page cache is charged to the container, not here.
-# [sessions.<profile>]: one notebook session's need on its profile's reference journey (ADR-0050 dec 5;
-#   docs/operations/capacity.md#a-notebook-session): its resident part times the headroom is the guarantee the
-#   notebook pool gives it; it has no size.
+# [sessions.<profile>]: one notebook session's need on its profile's reference journey (ADR-0050 dec 5):
+#   its resident part times the headroom is the guarantee the notebook pool gives it; it has no size.
 # A JVM's heap is its measured live set (live_mib: the old generation after a full collection at the end of
 # the reference load, `jcmd <pid> GC.class_histogram`'s total) times heap_headroom, the collector's room, at
 # least min_mib: Spark's memory manager refuses a usable heap under 1.5 x its 300 MiB reserve (450),
@@ -110,7 +109,7 @@ POSTGRES_SHARED_BUFFERS = { of = "limit", fraction = 0.3302 }
 POSTGRES_MAINTENANCE_WORK_MEM = { of = "limit", fraction = 0.1101 }
 POSTGRES_EFFECTIVE_CACHE_SIZE = { of = "reserve", fraction = 0.5 }
 
-# Each service's need at the reference rate, measured with its journeys (docs/operations/capacity.md#memory). The
+# Each service's need at the reference rate, measured with its journeys (ADR-0050 dec 1-3). The
 # cold need includes a start's peak: a start touches every page once, and what it does not keep may sit in swap.
 
 [services.zookeeper]

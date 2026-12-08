@@ -29,7 +29,8 @@ MODEL = {
                 "tail": 3.0, "refusal_ms": 50},
     "memory": {"headroom": 1.1, "swap_slowdown": 1.0},
     "ingest": {"part": "ingest", "edge": "edge", "reading_interval_s": 0.5},
-    "checked": {"processors_min": 2, "processors_max": 4, "rate_max": 1000, "new_connections_max": 300},
+    "checked": {"processors_min": 2, "processors_max": 4, "rate_max": 1000, "new_connections_max": 300, "busy_max": 2,
+                "busy_rate_max": 650},
     "parts": {
         "edge": {"services": ["edge"], "path": "edge", "rest": 0.0, "work": 0.0002, "work_connection": 0.002,
                  "over": 0.0, "memory_per_slot_kib": 0.16,
@@ -406,8 +407,8 @@ def test_the_platforms_own_model_exports_whole():
     assert all(p["kind"] in ("edge", "path", "consumer") for p in out["parts"].values())
     assert all("memory_base_mib" in p for p in out["parts"].values())
     c = out["identified"]["checked"]
-    assert (c["processors_min"], c["processors_max"], c["rate_max"]) == (
-        m["checked"]["processors_min"], m["checked"]["processors_max"], m["checked"]["rate_max"])
+    keys = ("processors_min", "processors_max", "rate_max", "busy_max", "busy_rate_max")
+    assert {k: c[k] for k in keys} == {k: m["checked"][k] for k in keys}
     assert c["processes"] == {k: m["checked"]["processes"][p["var"]] for k, p in m["parts"].items()
                               if p.get("var") in m["checked"]["processes"]}
     assert set(c["processes"]) <= set(out["parts"])
@@ -420,6 +421,10 @@ def test_the_controllers_model_never_leaves_out_its_checked_range():
     without = {k: v for k, v in m.items() if k != "checked"}
     with pytest.raises(KeyError):
         pm.controller_model(without, h, allot)
+    for key in ("busy_max", "busy_rate_max"):
+        short = {**m, "checked": {k: v for k, v in m["checked"].items() if k != key}}
+        with pytest.raises(KeyError, match=key):
+            pm.controller_model(short, h, allot)
     stray = {**m, "checked": {**m["checked"], "processes": {**m["checked"]["processes"], "NO_SUCH_WORKERS": 2}}}
     with pytest.raises(ValueError, match="NO_SUCH_WORKERS"):
         pm.controller_model(stray, h, allot)

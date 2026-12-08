@@ -39,7 +39,7 @@ def configure_s3a(builder, checkpoint_location):
     A multi-worker standalone cluster (or spark-on-k8s) can't share a local checkpoint volume:
     the executor writes Structured-Streaming state-store deltas and the driver reads them, so the
     checkpoint must sit on ONE store visible to every node. S3A/MinIO is that store — see
-    docs/architecture/stream-processing.md. For a local path this is a no-op, so local/dev runs
+    ADR-0006 dec 5. For a local path this is a no-op, so local/dev runs
     are unaffected. Credentials/endpoint default to the in-cluster MinIO.
 
     Spark 4's Hadoop 3.4 S3A runs on the AWS SDK v2, which requires a region even against a custom

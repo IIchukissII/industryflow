@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
 """
-scripts/manage_users.py and scripts/seed_users.py (docs/operations/user-management.md).
+scripts/manage_users.py and scripts/seed_users.py (ADR-0004 dec 5).
 
 They run with this service's dependencies and connect as its role, so they are tested here. The
 database is a fake that records every statement with its parameters: the checks are that user

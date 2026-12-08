@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-# Runs ON the Docker host during a load test (docs/operations/capacity.md). Every 5 s: host memory,
+# Runs ON the Docker host during a load test (ADR-0051 dec 3). Every 5 s: host memory,
 # swap and CPU counters, and each container's cumulative CPU and current memory, read straight from
 # cgroup v2 files. Never `docker stats`: polling it over every container loads the daemon enough to
 # starve the ingest edge on a small host. Needs cgroup v2 with Docker's systemd cgroup driver

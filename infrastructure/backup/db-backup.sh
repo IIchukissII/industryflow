@@ -27,8 +27,8 @@
 # read-only backup principal that no other workload holds (ADR-0032 dec 5).
 #
 # This is the baseline; recovery granularity is the backup interval (RPO = schedule period).
-# Continuous WAL archiving for true PITR (pgBackRest) is the documented tier-2 upgrade — see
-# docs/operations/backup-and-recovery.md.
+# Continuous WAL archiving for true PITR (pgBackRest) is the deferred tier-2 upgrade
+# (ADR-0032 Deferred).
 #
 # Required env:
 #   PGHOST PGPORT PGUSER PGPASSWORD   postgres superuser connection (reads all databases)
