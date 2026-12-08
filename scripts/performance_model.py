@@ -555,10 +555,10 @@ def step(model: dict, host: Host, allot: dict, rate: float, prev: State | None) 
         ps.cpu_wait = ps.cores * r[k] + max(0.0, min(need[k], own[k]) - got[k])
         # Memory: its base, what the rate adds, what its queue holds.
         q_items = pq[k] if p.get("path") is None else (held if p.get("path") == "ingest" else 0.0)
-        mem = (float(p["memory_base_mib"])
-               + float(p.get("memory_per_process_mib", 0.0)) * (a.processes - int(p.get("measured_processes", 1)))
-               + float(p.get("memory_per_rate_kib", 0.0)) * (arrivals[k] - model["reference_rate"]) / 1024
-               + float(p.get("memory_per_item_kib", 0.0)) * q_items / 1024)
+        mem = max(0.0, float(p["memory_base_mib"])  # a part below the reference rate holds no less than nothing
+                  + float(p.get("memory_per_process_mib", 0.0)) * (a.processes - int(p.get("measured_processes", 1)))
+                  + float(p.get("memory_per_rate_kib", 0.0)) * (arrivals[k] - model["reference_rate"]) / 1024
+                  + float(p.get("memory_per_item_kib", 0.0)) * q_items / 1024)
         if p.get("path") == "edge":
             if prev is not None:
                 mem += float(p.get("memory_per_connection_kib", 0.0)) * prev.connections / 1024
@@ -916,7 +916,8 @@ def candidates(model: dict, processors: int) -> list[dict]:
 def evaluate(model: dict, host: Host, sessions_for, objective: str = "rate") -> tuple[Evaluation, list]:
     """Every process configuration and edge keepalive sized from its states, the front of rate against
     sessions, and the point the objective chooses (dec 2, 3, 7). A configuration whose states at its
-    capacity leave no room for one session admits the highest rate whose states do."""
+    capacity leave no room for one session admits the highest rate whose states do; one whose states leave
+    more sessions at a lower rate gives a point for each, at the highest rate leaving it."""
     points = []
     for procs in candidates(model, host.processors):
         for retry in retry_intervals(model):
@@ -928,9 +929,18 @@ def evaluate(model: dict, host: Host, sessions_for, objective: str = "rate") -> 
                 if n < 1:
                     rate, why, sized, n = _fitting(model, host, procs, keepalive, retry, rate, sessions_for,
                                                    start)
-                if n >= 1:
-                    points.append(Evaluation(rate, n, sized, why, states={
-                        "processes": procs, "keepalive": keepalive, "retry_after": retry}))
+                if n < 1:
+                    continue
+                states = {"processes": procs, "keepalive": keepalive, "retry_after": retry}
+                points.append(Evaluation(rate, n, sized, why, states=states))
+                floor = max(1, rate // 100)            # the bisection's resolution: the lowest rate judged
+                _, _, low = sized_capacity(model, host, procs, keepalive, retry, rate=floor, start=start)
+                most = sessions_for(procs, low) if low else 0
+                for need in range(n + 1, most + 1):
+                    got = _fitting(model, host, procs, keepalive, retry, rate, sessions_for, start, need)
+                    if got[0] <= 0:
+                        break
+                    points.append(Evaluation(got[0], got[3], got[2], got[1], states=dict(states)))
     # Of points alike, the one with the fewest processes and the shortest wait for a refused reading.
     front = []
     for p in sorted(points, key=lambda p: (-p.sessions, -p.rate, sum(p.states["processes"].values()),
@@ -942,16 +952,17 @@ def evaluate(model: dict, host: Host, sessions_for, objective: str = "rate") -> 
 
 
 def _fitting(model: dict, host: Host, procs: dict, keepalive: float, retry: int, top: int, sessions_for,
-             start: tuple | None = None):
-    """When the states at ``top`` leave no room for one session: the highest rate below it whose states do,
-    the clean refusals past it falling with it, by bisection; the rate 0 when none does."""
+             start: tuple | None = None, need: int = 1):
+    """When the states at ``top`` leave room for fewer than ``need`` sessions: the highest rate below it whose
+    states leave it, the clean refusals past it falling with it, by bisection; the rate 0 when none does."""
     lo, hi, best = 0, top, (0, "", None, 0)
     while hi - lo > max(1, top // 100):
         mid = (lo + hi) // 2
         carried, _, sized = sized_capacity(model, host, procs, keepalive, retry, rate=mid, start=start)
         n = sessions_for(procs, sized) if sized else 0
-        if n >= 1:
-            lo, best = mid, (carried, "memory: one notebook session", sized, n)
+        if n >= need:
+            lo, best = mid, (carried, "memory: one notebook session" if need == 1 else
+                             f"memory: {need} notebook sessions", sized, n)
         else:
             hi = mid
     return best
@@ -981,18 +992,25 @@ def choose(points: list[Evaluation], objective: str) -> Evaluation:
 GRADIENT_MEMORY_MIB = 1024
 
 
-def gradient(model: dict, host: Host, point: Evaluation, sessions_for=None) -> dict:
+def needed(point: Evaluation, objective: str | None) -> int:
+    """The sessions the objective holds the point to: N for ``sessions:N``, the point's own for ``rate:R``,
+    else one."""
+    kind, _, arg = (objective or "rate").partition(":")
+    return int(arg) if kind == "sessions" else point.sessions if arg else 1
+
+
+def gradient(model: dict, host: Host, point: Evaluation, sessions_for=None, need: int = 1) -> dict:
     """What one more processor, a GiB more memory, or one more process of each process-run part adds to the
     chosen point's rate (dec 5), each neighbour evaluated as the point was: its allotments sized from its
-    own states, its rate the highest whose states leave one session room."""
+    own states, its rate the highest whose states leave room for the sessions the objective holds it to."""
     base = point.rate
     procs, keepalive, retry = point.states["processes"], point.states["keepalive"], point.states["retry_after"]
 
     def rate(h: Host, p: dict) -> int:
         start, (top, _, sized) = configured(model, h, p, keepalive, retry)
-        if sessions_for is None or top <= 0 or sessions_for(p, sized, h) >= 1:
+        if sessions_for is None or top <= 0 or sessions_for(p, sized, h) >= need:
             return top
-        return _fitting(model, h, p, keepalive, retry, top, lambda q, a: sessions_for(q, a, h), start)[0]
+        return _fitting(model, h, p, keepalive, retry, top, lambda q, a: sessions_for(q, a, h), start, need)[0]
 
     more = Host(host.processors + 1, host.speed, host.memory_mib, host.swap_mib)
     out = {"processor": rate(more, procs) - base}

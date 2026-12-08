@@ -594,7 +594,7 @@ def main() -> int:
             pool = pool_mib(state_need(need, model, allot), h.memory_mib, swap, {**users, **procs}, profiles)
             return pool // least if pool >= least else 0
 
-        more = performance_model.gradient(model, machine, point, sessions_on)
+        more = performance_model.gradient(model, machine, point, sessions_on, performance_model.needed(point, goal))
         extra = performance_model.extrapolated(model, machine, point.rate, point.allot)
         print(f"host-memory: objective {goal}; processors at {spd:.2f} of the reference; above "
               f"{point.rate} readings/s bounded by {point.bound_by}; one more adds {more} readings/s"
