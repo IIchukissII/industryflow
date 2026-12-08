@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// Who may change tenant data (docs/operations/user-management.md). The gateway enforces it
+// Who may change tenant data (ADR-0004 dec 5). The gateway enforces it
 // (observer gets 403); the UI only hides or disables what the user cannot do anyway.
 export const WRITER_ROLES = ['engineer', 'admin'];
 

@@ -26,7 +26,7 @@ ACCESS_COOKIE = "if_access"
 JWT_ALGORITHM = "HS256"
 
 
-# Roles that may change tenant data; observer is read-only (docs/operations/user-management.md).
+# Roles that may change tenant data; observer is read-only (ADR-0004 dec 5).
 # The same set the gateway gates its writes with; a superuser passes any role gate.
 WRITER_ROLES = ("engineer", "admin")
 

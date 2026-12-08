@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 // Help: what the signed-in user's role lets them do, so the guide starts from their side of it.
-// Roles as docs/operations/user-management.md defines them.
+// Roles: ADR-0004 dec 5, the tenant-scoped role gate.
 
 export function helpReading({ user } = {}) {
   if (user?.is_superuser) {

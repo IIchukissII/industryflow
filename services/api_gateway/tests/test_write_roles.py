@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
 """
-observer is read-only (docs/operations/user-management.md; ADR-0004 dec 5).
+observer is read-only (ADR-0004 dec 5).
 
 Every route that writes tenant data (equipment, sensors, alert rules, alert acknowledgement and
 labels) needs a writer role: engineer or admin. The app is driven with the tenant session

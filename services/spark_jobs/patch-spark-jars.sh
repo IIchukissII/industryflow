@@ -6,7 +6,7 @@
 # The one place the Spark images' jars/ dir is changed. Shared by the streaming, aggregations and worker
 # images so their classpaths cannot drift apart.
 #
-# 1. S3A for an object-storage checkpoint (ADR-0006, docs/architecture/stream-processing.md): baked in,
+# 1. S3A for an object-storage checkpoint (ADR-0006 dec 5): baked in,
 #    not --packages, so it is pinned to the image's Hadoop (3.4.2) and resolves offline. Spark 4's
 #    Hadoop 3.4.x S3A uses the AWS SDK v2 bundle, trimmed after its digest is checked to the services
 #    S3A reaches (trim-aws-bundle.py): a JVM keeps every classpath jar's central directory on its heap,
