@@ -207,6 +207,8 @@ def test_the_front_holds_the_sessions_a_lower_rate_leaves():
     at_three = pm.gradient(m, h, point, leaves, pm.needed(point, "sessions:3"))
     at_one = pm.gradient(m, h, point, leaves)
     assert at_three["processor"] < at_one["processor"]
+    by_rate = pm.choose(front, f"rate:{front[1].rate}")
+    assert by_rate.sessions == 2 and pm.needed(by_rate, f"rate:{front[1].rate}") == 2
     slow = model(parts__ingest__memory_per_rate_kib=1e6)
     a = pm.allotment(slow, {"W": 1}, h)
     assert all(ps.memory_mib >= 0 for s in pm.run(slow, h, a, 1) for ps in s.parts.values())
