@@ -83,8 +83,8 @@ def load(path: pathlib.Path = MODEL, budget: pathlib.Path = BUDGET) -> dict:
         held = [need["services"][s] for s in services if s in need["services"]]
         p["memory_base_mib"] = sum(float(s["resident_mib"]) for s in held)
         p["cold_mib"] = sum(float(s["cold_mib"]) for s in held)
-        # Its processor weight: each of its services' share (a container's default 1024), in containers.
-        p.setdefault("weight", len(services) * float(p.get("cpu_shares", 1024)) / 1024)
+        # Its processor weight: the kernel's weight of each of its services' share, in containers.
+        p.setdefault("weight", len(services) * kernel_weight(int(p.get("cpu_shares", DEFAULT_SHARES))))
         if "connections_role" in p:
             # The first process's pool and each other's within the role's limit.
             room = role_limit(p["connections_role"]) - int(p["connections_first"])
@@ -222,6 +222,32 @@ def _water_fill(demand: dict, weight: dict, total: float) -> dict:
             break
         active -= done
     return give
+
+
+DEFAULT_SHARES = 1024    # a container's processor share when none is given
+DEFAULT_WEIGHT = 100     # the kernel's weight (cgroup v2 cpu.weight) of a container given none
+
+
+def kernel_weight(shares: int) -> float:
+    """The processor weight a container with ``shares`` gets, over a container's default: the cgroup v2
+    cpu.weight the container runtime writes for the share (runc 1.3 and crun: 10 ** ((l ** 2 + 125 l) / 612 -
+    7 / 34) for l = log2(shares), rounded up), over the 100 a container given none has. Not shares / 1024: the
+    runtime maps the share's range 2..262144 onto the weight's 1..10000 on a curve through 1024 -> 100, so a
+    share of 64 weighs 12 %, not 6 %."""
+    if not 2 <= shares <= 262144:
+        raise ValueError(f"cpu_shares {shares}: outside the 2..262144 a container takes")
+    lg = math.log2(shares)
+    return math.ceil(10 ** ((lg * lg + 125 * lg) / 612 - 7 / 34)) / DEFAULT_WEIGHT
+
+
+def shares_for(weight: float) -> int:
+    """The container share whose kernel weight (``kernel_weight``) is nearest ``weight``, of those the share
+    nearest the runtime's curve: the inverse the deployment writes, so the weight the model chose is the one the
+    kernel applies."""
+    target = min(max(weight, kernel_weight(2)), kernel_weight(262144))
+    lg = (-125 + math.sqrt(125 ** 2 + 4 * 612 * (math.log10(target * DEFAULT_WEIGHT) + 7 / 34))) / 2
+    near = range(max(2, int(2 ** lg) - 64), min(262144, int(2 ** lg) + 64) + 1)
+    return min(near, key=lambda s: (abs(kernel_weight(s) - target), abs(s - 2 ** lg)))
 
 
 def _erlang_c(c: int, offered: float) -> float:
@@ -831,7 +857,8 @@ def edge_ceiling(model: dict, host: Host, allot: dict, cores: float | None = Non
     return min(cores or host.processors, host.processors) * host.speed / edge_per_reading(model, allot)
 
 
-EDGE_WEIGHTS = (0.0625, 0.125, 0.25, 0.5, 1.0, 2.0, 4.0, 8.0)
+# Weights the kernel applies as such (kernel_weight of a share): its weights are whole hundredths of the default.
+EDGE_WEIGHTS = (0.06, 0.12, 0.25, 0.5, 1.0, 2.0, 4.0, 8.0)
 
 
 def edge_weight(model: dict, host: Host, allot: dict, rate: int, overload: float) -> float:

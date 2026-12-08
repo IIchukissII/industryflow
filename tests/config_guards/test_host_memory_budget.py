@@ -411,11 +411,28 @@ def test_the_ingest_bound_and_the_edge_come_from_the_evaluated_allotment():
     assert a[ingest].retry_after_s in host_memory.performance_model.retry_intervals(model)
     assert out["INGEST_CAPACITY_READINGS_PER_SECOND"] == str(point.rate)
     # The edge's processor is a weight, never a limit.
-    assert out["INGESTION_EDGE_CPU_SHARES"] == str(round(a[edge].weight * 1024))
+    pm = host_memory.performance_model
+    assert out["INGESTION_EDGE_CPU_SHARES"] == str(pm.shares_for(a[edge].weight))
+    assert pm.kernel_weight(int(out["INGESTION_EDGE_CPU_SHARES"])) == a[edge].weight
     assert "INGESTION_EDGE_CPUS" not in out
     # Spark's share is its weight in the allotment over its two services: the model's per-service share.
     engines = model["parts"]["stream-engines"]
-    assert out["SPARK_CPU_SHARES"] == str(round(a["stream-engines"].weight / 2 * 1024)) == str(engines["cpu_shares"])
+    assert pm.kernel_weight(int(out["SPARK_CPU_SHARES"])) == pm.kernel_weight(engines["cpu_shares"])
+    assert a["stream-engines"].weight == 2 * pm.kernel_weight(engines["cpu_shares"])
+
+
+def test_a_weight_is_the_kernels_for_the_share():
+    """A part's weight is the cgroup v2 cpu.weight the container runtime writes for its share, over a default
+    container's 100, as read on the reference host (runc 1.3): not shares / 1024. The share written for a weight
+    is one the kernel weighs as that weight."""
+    pm = host_memory.performance_model
+    measured = {64: 12, 128: 21, 256: 35, 1024: 100}
+    assert {s: round(pm.kernel_weight(s) * 100) for s in measured} == measured
+    for weight in (0.06, 0.12, 0.25, 0.35, 0.5, 1.0, 2.0, 8.0):
+        assert pm.kernel_weight(pm.shares_for(weight)) == weight
+    assert pm.shares_for(1.0) == 1024
+    assert host_memory.processor_shares({"parts": {"p": {"services": ["a"], "shares_var": "P"}}},
+                                        {"p": type("A", (), {"weight": 0.12})()}) == {"P": "64"}
 
 
 def test_a_share_never_rounds_to_the_default():
