@@ -39,8 +39,8 @@ RUN echo "security refresh: ${SECURITY_REFRESH}" && \
 COPY requirements.txt /tmp/requirements.txt
 RUN pip3 install --no-cache-dir -r /tmp/requirements.txt && rm /tmp/requirements.txt
 
-# S3A filesystem for an object-storage checkpoint (multi-worker / spark-on-k8s — ADR-0006,
-# docs/architecture/stream-processing.md). Baked in (not --packages) so the versions are pinned
+# S3A filesystem for an object-storage checkpoint (multi-worker / spark-on-k8s — ADR-0006
+# dec 5). Baked in (not --packages) so the versions are pinned
 # to this image's Hadoop (3.4.2) and resolve offline on every node. Spark 4 bundles Hadoop 3.4.x,
 # whose S3A uses the AWS SDK v2 (software.amazon.awssdk:bundle), not the v1 aws-java-sdk-bundle.
 # The jar versions, the netty patch set and the removals live in patch-spark-jars.sh, shared by both

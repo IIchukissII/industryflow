@@ -18,9 +18,9 @@
 # owners.
 #
 # DESTRUCTIVE: restoring into an existing database drops and recreates it. A cutover restore is run
-# deliberately by an operator following docs/operations/backup-and-recovery.md; the scheduled
+# deliberately by an operator (ADR-0032 dec 7: a rollback is a restore); the scheduled
 # rehearsal (db-rehearse.sh) restores only into its own scratch name. Restore the globals (roles)
-# first if rebuilding a fresh cluster (see runbook).
+# first if rebuilding a fresh cluster: <prefix>/globals/<stamp>.sql, applied with psql.
 #
 # Required env: PGHOST PGPORT PGUSER PGPASSWORD S3_BUCKET AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
 # Optional env: S3_ENDPOINT_URL AWS_DEFAULT_REGION S3_PREFIX(=timescaledb)

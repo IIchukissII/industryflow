@@ -4,7 +4,7 @@
 {{- /*
   Tier-1 DR: scheduled logical backups (pg_dump) of every application database to S3/MinIO.
   Recovery granularity = the schedule interval (RPO). Continuous-WAL PITR (pgBackRest) is the
-  documented tier-2 upgrade — docs/operations/backup-and-recovery.md.
+  deferred tier-2 upgrade (ADR-0032 Deferred).
 
   The restore rehearsal (ADR-0032 dec 6) is the same image and configuration on its own schedule:
   it restores the latest dumps into scratch databases, holds them to the rows each dump holds, drops

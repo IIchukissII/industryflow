@@ -70,7 +70,7 @@ async def require_superuser(current_user: User = Depends(current_active_user)) -
 
 
 # Roles that may change tenant data (equipment, sensors, alert rules, alert acknowledgement and
-# labels). observer is read-only (docs/operations/user-management.md).
+# labels). observer is read-only (ADR-0004 dec 5).
 WRITER_ROLES = ("engineer", "admin")
 
 

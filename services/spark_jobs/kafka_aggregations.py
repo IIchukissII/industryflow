@@ -77,7 +77,7 @@ def configure_s3a(builder, checkpoint_location):
 
     The stateful (windowed) aggregations keep a state store in the checkpoint that the executor
     writes and the driver reads, so on a multi-worker cluster the checkpoint must sit on ONE
-    store visible to every node — S3A/MinIO (docs/architecture/stream-processing.md). For a
+    store visible to every node — S3A/MinIO (ADR-0006 dec 5). For a
     local path this is a no-op. Credentials/endpoint default to the in-cluster MinIO.
 
     Spark 4's Hadoop 3.4 S3A runs on the AWS SDK v2, which requires a region even against a custom

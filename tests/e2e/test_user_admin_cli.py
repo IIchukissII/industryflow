@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""The operator's user CLIs against the deployment (docs/operations/user-management.md; ADR-0004 dec 2,
+"""The operator's user CLIs against the deployment (ADR-0004 dec 2,
 dec 10): a user seeded from the environment signs in, is listed, has their password reset (the old
 password and the old session refused at once, the new one accepted), and is deleted (refused after).
 

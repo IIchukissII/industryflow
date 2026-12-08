@@ -26,14 +26,14 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning, namespace: if, cronjob: if-industryflow-device-cert-check}
             exp_annotations:
-              description: "The device-cert-check job log names the device. Renew it (docs/operations/device-mtls.md) and republish the CRL and register to the industryflow-device-ca Secret; an expired certificate is refused at ingestion."
+              description: "The device-cert-check job log names the device. Renew it (ADR-0007 dec 5) and republish the CRL and register to the industryflow-device-ca Secret; an expired certificate is refused at ingestion."
               summary: "A device certificate is close to expiry"
       - eval_time: 14h
         alertname: IndustryFlowDeviceCrlStale
         exp_alerts:
           - exp_labels: {severity: critical, namespace: if, cronjob: if-industryflow-device-crl-check}
             exp_annotations:
-              description: "The device-crl-check job log names it. Refresh the CRL in the industryflow-device-ca Secret, or replace the CA certificate (docs/operations/device-mtls.md). Once either expires, every device is refused at ingestion."
+              description: "The device-crl-check job log names it. Refresh the CRL in the industryflow-device-ca Secret, or replace the CA certificate (ADR-0007 dec 8, 10). Once either expires, every device is refused at ingestion."
               summary: "Device CRL or CA certificate is close to expiry"
 
   # A recent success keeps it quiet however old the job is; a success that goes stale raises it.
@@ -53,7 +53,7 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning, namespace: if, cronjob: if-industryflow-device-cert-check}
             exp_annotations:
-              description: "The device-cert-check job log names the device. Renew it (docs/operations/device-mtls.md) and republish the CRL and register to the industryflow-device-ca Secret; an expired certificate is refused at ingestion."
+              description: "The device-cert-check job log names the device. Renew it (ADR-0007 dec 5) and republish the CRL and register to the industryflow-device-ca Secret; an expired certificate is refused at ingestion."
               summary: "A device certificate is close to expiry"
 
   # ADR-0032: the backup is raised two days after its last success, or after two days of never having
@@ -77,7 +77,7 @@ tests:
           - exp_labels: {severity: critical, namespace: if, cronjob: if-industryflow-db-backup}
             exp_annotations:
               summary: "No backup has completed recently"
-              description: "The db-backup CronJob has not succeeded recently, or never has; its job log names the failing step (docs/operations/backup-and-recovery.md)."
+              description: "The db-backup CronJob has not succeeded recently, or never has; its job log names the failing step (ADR-0032)."
       - eval_time: 380h
         alertname: IndustryFlowRestoreRehearsalStale
         exp_alerts: []
@@ -87,4 +87,4 @@ tests:
           - exp_labels: {severity: warning, namespace: if, cronjob: if-industryflow-restore-rehearsal}
             exp_annotations:
               summary: "No restore rehearsal has passed recently"
-              description: "The restore-rehearsal CronJob has not passed recently, or never has; its backups count toward no recovery objective until one does. Its job log names the database or object that differed (docs/operations/backup-and-recovery.md)."
+              description: "The restore-rehearsal CronJob has not passed recently, or never has; its backups count toward no recovery objective until one does. Its job log names the database or object that differed (ADR-0032 dec 6)."
