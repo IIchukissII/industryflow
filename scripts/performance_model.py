@@ -83,8 +83,8 @@ def load(path: pathlib.Path = MODEL, budget: pathlib.Path = BUDGET) -> dict:
         held = [need["services"][s] for s in services if s in need["services"]]
         p["memory_base_mib"] = sum(float(s["resident_mib"]) for s in held)
         p["cold_mib"] = sum(float(s["cold_mib"]) for s in held)
-        # Its processor weight: each of its services' share (a container's default 1024), in containers.
-        p.setdefault("weight", len(services) * float(p.get("cpu_shares", 1024)) / 1024)
+        # Its processor weight: the kernel's weight of each of its services' share, in containers.
+        p.setdefault("weight", len(services) * kernel_weight(int(p.get("cpu_shares", DEFAULT_SHARES))))
         if "connections_role" in p:
             # The first process's pool and each other's within the role's limit.
             room = role_limit(p["connections_role"]) - int(p["connections_first"])
@@ -222,6 +222,32 @@ def _water_fill(demand: dict, weight: dict, total: float) -> dict:
             break
         active -= done
     return give
+
+
+DEFAULT_SHARES = 1024    # a container's processor share when none is given
+DEFAULT_WEIGHT = 100     # the kernel's weight (cgroup v2 cpu.weight) of a container given none
+
+
+def kernel_weight(shares: int) -> float:
+    """The processor weight a container with ``shares`` gets, over a container's default: the cgroup v2
+    cpu.weight the container runtime writes for the share (runc 1.3 and crun: 10 ** ((l ** 2 + 125 l) / 612 -
+    7 / 34) for l = log2(shares), rounded up), over the 100 a container given none has. Not shares / 1024: the
+    runtime maps the share's range 2..262144 onto the weight's 1..10000 on a curve through 1024 -> 100, so a
+    share of 64 weighs 12 %, not 6 %."""
+    if not 2 <= shares <= 262144:
+        raise ValueError(f"cpu_shares {shares}: outside the 2..262144 a container takes")
+    lg = math.log2(shares)
+    return math.ceil(10 ** ((lg * lg + 125 * lg) / 612 - 7 / 34)) / DEFAULT_WEIGHT
+
+
+def shares_for(weight: float) -> int:
+    """The container share whose kernel weight (``kernel_weight``) is nearest ``weight``, of those the share
+    nearest the runtime's curve: the inverse the deployment writes, so the weight the model chose is the one the
+    kernel applies."""
+    target = min(max(weight, kernel_weight(2)), kernel_weight(262144))
+    lg = (-125 + math.sqrt(125 ** 2 + 4 * 612 * (math.log10(target * DEFAULT_WEIGHT) + 7 / 34))) / 2
+    near = range(max(2, int(2 ** lg) - 64), min(262144, int(2 ** lg) + 64) + 1)
+    return min(near, key=lambda s: (abs(kernel_weight(s) - target), abs(s - 2 ** lg)))
 
 
 def _erlang_c(c: int, offered: float) -> float:
@@ -831,17 +857,21 @@ def edge_ceiling(model: dict, host: Host, allot: dict, cores: float | None = Non
     return min(cores or host.processors, host.processors) * host.speed / edge_per_reading(model, allot)
 
 
-EDGE_WEIGHTS = (0.0625, 0.125, 0.25, 0.5, 1.0, 2.0, 4.0, 8.0)
+# Weights the kernel applies as such (kernel_weight of a share): its weights are whole hundredths of the default.
+EDGE_WEIGHTS = (0.06, 0.12, 0.25, 0.5, 1.0, 2.0, 4.0, 8.0)
 
 
 def edge_weight(model: dict, host: Host, allot: dict, rate: int, overload: float) -> float:
     """The least of the edge's processor weights at which, with the clients offering ``overload``, it takes
     all of it and the ingest path still admits ``rate``; else the largest at which the ingest path admits
-    ``rate``, the rest of the overload waiting outside."""
+    ``rate``, the rest of the overload waiting outside; else the largest checked. Only weights the model was
+    checked at (dec 6): how the kernel shares the processors at another is a prediction never measured. The
+    listed weights inside the checked range are tried, and its ends."""
     edge, ingest = model["ingest"]["edge"], model["ingest"]["part"]
     trial = copy.deepcopy(allot)
     kept = []
-    for w in EDGE_WEIGHTS:
+    lo, hi = checked_weights(model)[edge]
+    for w in sorted({w for w in EDGE_WEIGHTS if lo <= w <= hi} | {lo, hi}):
         trial[edge].weight = w
         tail = run(model, host, trial, overload)[SETTLE // 2:]
         served = sum(s.parts[ingest].served for s in tail) / len(tail)
@@ -850,7 +880,7 @@ def edge_weight(model: dict, host: Host, allot: dict, rate: int, overload: float
         if all(s.outside <= 1e-6 * overload for s in tail):
             return w
         kept.append(w)
-    return kept[-1] if kept else EDGE_WEIGHTS[0]
+    return kept[-1] if kept else hi
 
 
 def unsized(model: dict, host: Host, procs: dict, keepalive: float, retry: int) -> tuple[dict, int, str]:
@@ -1024,16 +1054,33 @@ def gradient(model: dict, host: Host, point: Evaluation, sessions_for=None, need
 
 def extrapolated(model: dict, host: Host, rate: int, allot: dict | None = None) -> bool:
     """Whether a prediction lies outside what the model was checked over (dec 6): the processors, the rate,
-    the new connections per second the edge takes when the fleet opens one per reading, and each part's
-    processes past the count it was checked at."""
+    the new connections per second the edge takes when the fleet opens one per reading, each part's
+    processes past the count it was checked at, and each part's processor weight outside those it was checked
+    at."""
     c = model["checked"]
     new = rate * (new_connection_share(model, allot) if allot else 0.0)
     counts = c.get("processes", {})
     past = allot is not None and any(
         k in allot and allot[k].processes > int(counts.get(p["var"], allot[k].processes))
         for k, p in model["parts"].items() if "var" in p)
+    weighed = allot is not None and any(
+        k in allot and not lo - 1e-9 <= allot[k].weight <= hi + 1e-9 for k, (lo, hi) in checked_weights(model).items())
     return not (c["processors_min"] <= host.processors <= c["processors_max"] and rate <= c["rate_max"]
-                and new <= c["new_connections_max"]) or past
+                and new <= c["new_connections_max"]) or past or weighed
+
+
+def checked_weights(model: dict) -> dict[str, tuple[float, float]]:
+    """Each part's processor weights the model was checked at: those ``[checked.weights]`` names, measured, else
+    the one the reference deployment ran it with (its share's kernel weight)."""
+    named = model["checked"].get("weights", {})
+    unknown = sorted(set(named) - set(model["parts"]))
+    if unknown:
+        raise ValueError(f"[checked.weights] {unknown}: no such part")
+    out = {}
+    for k, p in model["parts"].items():
+        lo, hi = named.get(k, (p.get("weight", 1.0), p.get("weight", 1.0)))
+        out[k] = (float(lo), float(hi))
+    return out
 
 
 # --- the controller's model (ADR-0054 dec 7) ---------------------------------------------------------------
@@ -1065,8 +1112,8 @@ def controller_model(model: dict, host: Host, allot: dict) -> dict:
                 "parts": parts,
                 "allotment": {k: {n: getattr(a, n) for n in CONTROLLER_ALLOTMENT if getattr(a, n) is not None}
                               for k, a in allot.items()}})
-    # The range the parameters were checked over, the load beside the platform included: outside it the controller
-    # does not steer (ADR-0054 dec 3).
+    # The range the parameters were checked over, the load beside the platform and the parts' weights included:
+    # outside it the controller does not steer (ADR-0054 dec 3).
     c = model["checked"]
     counts = c.get("processes", {})
     unknown = sorted(set(counts) - {p["var"] for p in model["parts"].values() if "var" in p})
@@ -1075,7 +1122,8 @@ def controller_model(model: dict, host: Host, allot: dict) -> dict:
     out["identified"] = {"checked": {
         **{n: c[n] for n in ("processors_min", "processors_max", "rate_max", "new_connections_max", "busy_max",
                          "busy_rate_max")},
-        "processes": {k: int(counts[p["var"]]) for k, p in model["parts"].items() if p.get("var") in counts}}}
+        "processes": {k: int(counts[p["var"]]) for k, p in model["parts"].items() if p.get("var") in counts},
+        "weights": {k: list(w) for k, w in checked_weights(model).items()}}}
     return out
 
 

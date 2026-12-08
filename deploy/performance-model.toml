@@ -26,7 +26,9 @@
 #              with the edge's keepalive 1.5 s and clients of 60 readings/s and 64 connections each.
 # [checked]    the processors, rates, new connections per second, processors taken by load beside the platform
 #              (busy_max: busy loops; busy_rate_max: the highest rate measured with them) and process
-#              counts the model was checked over; outside them a result is an extrapolation.
+#              counts the model was checked over, and [checked.weights]: each part's processor weights as
+#              [least, most], measured; a part it does not name was checked only at its reference weight;
+#              outside them a result is an extrapolation.
 # [parts.<p>]  services: the budget's services the part is. Processors (reference host): rest, rest_per_process
 #              (each process beyond the first), rest_per_ingest_process, on (while it has input, given way when the
 #              host is short), work (per reading), work_refused, work_connection (per new connection), batch (per
