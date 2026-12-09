@@ -18,17 +18,17 @@ the load, so a saturated process is still seen as alive and measured.
 The readings in flight and the bound are metrics, each summed over the live processes: states the
 running deployment's observer reads (ADR-0054 dec 1).
 
-The bound is an input a controller changes while the service runs (ADR-0054 dec 2, 5, 7): when the deployment
-names a control file (``INGESTION_IN_FLIGHT_CONTROL``), each process reads it at most once a second, as
-``{"value": the path's bound, "until": unix seconds}``, and takes ``value`` over the processes as its share.
-The share never exceeds the evaluated one (dec 3), is at least 1, and returns to the evaluated one when the file
-is missing, unreadable, malformed, has no ``until``, is past it or names one more than ``MAX_HOLD_S`` ahead:
-every value in force ends soon, so a controller that stops renewing it, or stops altogether, leaves the
-deployment as it was evaluated. The share is the bound over the processes rounded up, as the evaluation
-rounds it (scripts/host-memory.py), so the evaluated bound written back is the evaluated share. The writer
-replaces the file whole and leaves it readable by the service's user; one it cannot read holds the
-evaluated share. Every request re-reads it once a second, the metrics scrape included, so the bound gauge
-shows a lapse with no readings arriving.
+The bound is an input a controller changes while the service runs (ADR-0054 dec 2, 5, 7; ADR-0055 dec 1, 5):
+when the deployment names a control file (``INGESTION_IN_FLIGHT_CONTROL``), each process reads it at most once
+a second, as ``{"value": the path's bound, "until": unix seconds}``, and takes ``value`` over the processes as
+its share (ADR-0055 dec 4). The share never exceeds the evaluated one (ADR-0054 dec 3), is at least 1
+(ADR-0055 dec 2), and returns to the evaluated one when the file is missing, unreadable, malformed, has no
+``until``, is past it or names one more than ``MAX_HOLD_S`` ahead (ADR-0055 dec 3): every value in force ends
+soon, so a controller that stops renewing it, or stops altogether, leaves the deployment as it was evaluated.
+The share is the bound over the processes rounded up, as the evaluation rounds it (scripts/host-memory.py), so
+the evaluated bound written back is the evaluated share. The writer replaces the file whole and leaves it
+readable by the service's user; one it cannot read holds the evaluated share. Every request re-reads it once a
+second, the metrics scrape included, so the bound gauge shows a lapse with no readings arriving.
 """
 import contextlib
 import glob
@@ -83,7 +83,7 @@ def forget_dead_processes() -> None:
 log = logging.getLogger(__name__)
 
 # The longest a controller's value is held without being renewed: a controller renews each period, and a value
-# that outlives it by more lowers the path for nothing (ADR-0054 dec 4).
+# that outlives it by more lowers the path for nothing (ADR-0054 dec 4, ADR-0055 dec 3).
 MAX_HOLD_S = 900
 
 
