@@ -199,7 +199,7 @@ def test_a_starting_worker_holds_no_reading_in_flight():
     assert admission.IN_FLIGHT._value.get() == 0
 
 
-# The bound as a controller's input (ADR-0054 dec 2, 3, 5, 7)
+# The bound as a controller's input (ADR-0054 dec 2, 3, 5, 7; ADR-0055 dec 2-4)
 
 class _Clocks:
     def __init__(self):

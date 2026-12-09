@@ -50,7 +50,7 @@ class Settings:
                                f"(got {share!r}): the deployment derives it, scripts/host-memory.py")
         self.INGESTION_IN_FLIGHT_PER_PROCESS = int(share)
         # The path's processes, over which a controller's bound is shared, and the file a controller writes it to
-        # (ADR-0054 dec 2, 5, 7); unset, the evaluated share holds and nothing changes it while the service runs.
+        # (ADR-0054 dec 2, 5, 7; ADR-0055 dec 1, 2); unset, the evaluated share holds and nothing changes it while the service runs.
         workers = os.getenv("INGESTION_WORKERS", "")
         if not workers.isdigit() or int(workers) < 1:
             raise RuntimeError("INGESTION_WORKERS must be a whole number of at least 1 "
