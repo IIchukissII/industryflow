@@ -20,6 +20,9 @@ import re
 from _repo import ROOT, find, helm_template, load_yaml
 from industryflow_contracts import quotas
 
+# The parts of the system model this check verifies.
+PARTS = ("timescaledb", "db-migrate")
+
 INIT = ROOT / "infrastructure" / "timescaledb" / "init-scripts"
 CONF = ROOT / "infrastructure" / "timescaledb" / "config" / "postgresql.conf"
 

@@ -28,6 +28,9 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+# The parts of the system model this check verifies.
+PARTS = ("db-migrate", "alert-service-detector")
+
 psycopg2 = pytest.importorskip("psycopg2")
 asyncpg = pytest.importorskip("asyncpg")
 

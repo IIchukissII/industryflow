@@ -17,6 +17,9 @@ import ast
 from _repo import ROOT, helm_template, load_yaml
 from industryflow_contracts import tenancy
 
+# The parts of the system model this check verifies.
+PARTS = ("tracking-collect", "api-gateway")
+
 COLLECTOR = ROOT / "infrastructure" / "mlflow" / "collect_deleted.py"
 
 

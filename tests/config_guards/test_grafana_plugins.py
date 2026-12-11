@@ -17,6 +17,9 @@ import json
 import yaml
 from _repo import ROOT
 
+# The parts of the system model this check verifies.
+PARTS = ("grafana",)
+
 PROVISIONING = ROOT / "infrastructure" / "grafana" / "provisioning"
 COMPOSE = yaml.safe_load((ROOT / "docker-compose.yml").read_text())["services"]
 # Grafana's own sources, built into the server, with no backend of their own.

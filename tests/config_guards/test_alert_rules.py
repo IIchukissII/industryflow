@@ -17,6 +17,9 @@ import re
 import pytest
 from _repo import ROOT, helm_template, load_yaml
 
+# The parts of the system model this check verifies.
+PARTS = ("prometheus",)
+
 RULES = load_yaml("infrastructure/prometheus/rules/platform.yml")
 # Every file Compose's Prometheus loads (rule_files: rules/*.yml); the chart ships platform.yml only.
 RULE_FILES = sorted((ROOT / "infrastructure" / "prometheus" / "rules").glob("*.yml"))

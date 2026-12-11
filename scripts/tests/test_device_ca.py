@@ -18,6 +18,9 @@ from pathlib import Path
 
 import pytest
 
+# The parts of the system model this check verifies.
+PARTS = ("device-crl-refresh",)
+
 SCRIPT = Path(__file__).resolve().parents[1] / "device-ca.sh"
 
 pytestmark = pytest.mark.skipif(shutil.which("openssl") is None, reason="openssl not installed")

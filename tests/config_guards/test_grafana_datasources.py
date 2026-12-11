@@ -10,6 +10,9 @@ from __future__ import annotations
 
 from _repo import load_yaml
 
+# The parts of the system model this check verifies.
+PARTS = ("grafana",)
+
 DATASOURCES = load_yaml("infrastructure/grafana/provisioning/datasources.yml")
 DATABASE_TYPES = {"postgres", "grafana-postgresql-datasource", "mysql", "mssql"}
 

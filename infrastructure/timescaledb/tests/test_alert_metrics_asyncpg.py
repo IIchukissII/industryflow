@@ -21,6 +21,9 @@ from datetime import timedelta
 
 import pytest
 
+# The parts of the system model this check verifies.
+PARTS = ("db-migrate", "api-gateway")
+
 psycopg2 = pytest.importorskip("psycopg2")
 
 import service_sql  # noqa: E402

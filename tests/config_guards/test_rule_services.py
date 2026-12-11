@@ -13,6 +13,9 @@ from __future__ import annotations
 
 from _repo import ROOT, load_yaml
 
+# The parts of the system model this check verifies.
+PARTS = ("prometheus",)
+
 RULES = [r for f in sorted((ROOT / "infrastructure" / "prometheus" / "rules").glob("*.yml"))
          for g in load_yaml(str(f.relative_to(ROOT)))["groups"] for r in g["rules"]]
 SERVICES = set(load_yaml("docker-compose.yml")["services"])

@@ -19,6 +19,9 @@ import tomllib
 
 from _repo import ROOT, load_yaml
 
+# The parts of the system model this check verifies.
+PARTS = ("ml-service-api",)
+
 INIT = ROOT / "infrastructure" / "timescaledb" / "init-scripts"
 
 

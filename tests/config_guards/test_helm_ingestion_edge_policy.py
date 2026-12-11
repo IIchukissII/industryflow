@@ -18,6 +18,9 @@ import subprocess
 import pytest
 from _repo import find, helm_template, load_yaml
 
+# The parts of the system model this check verifies.
+PARTS = ("ingestion-service",)
+
 VALUES = load_yaml("deploy/helm/industryflow/values.yaml")
 
 

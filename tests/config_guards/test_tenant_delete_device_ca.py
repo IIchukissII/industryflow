@@ -16,6 +16,9 @@ import posixpath
 
 from _repo import helm_template, load_yaml
 
+# The parts of the system model this check verifies.
+PARTS = ("tenant-delete",)
+
 ENV = ("TENANT_DELETE_DEVICE_CA_CHAIN", "TENANT_DELETE_DEVICE_CA_CRL", "TENANT_DELETE_DEVICE_CA_REGISTER")
 
 

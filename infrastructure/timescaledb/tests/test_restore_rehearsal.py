@@ -21,6 +21,9 @@ from pathlib import Path
 
 import pytest
 
+# The parts of the system model this check verifies.
+PARTS = ("restore-rehearsal",)
+
 psycopg2 = pytest.importorskip("psycopg2")
 
 REPO = Path(__file__).resolve().parents[3]

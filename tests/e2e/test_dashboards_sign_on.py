@@ -12,6 +12,9 @@ import json
 
 import pytest
 
+# The parts of the system model this check verifies.
+PARTS = ("grafana", "api-gateway", "frontend")
+
 PROBE = "/grafana/api/user"
 HEADER = "X-IF-Dashboards-Assertion"
 

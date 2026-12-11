@@ -22,6 +22,9 @@ import pytest
 
 from harness import Secret
 
+# The parts of the system model this check verifies.
+PARTS = ("api-gateway",)
+
 NETWORK = "industryflow-network"
 EDGE_CONTAINER = "industryflow-frontend"
 PATHS = ("/auth/jwt/login", "/auth/login")

@@ -14,6 +14,9 @@ import subprocess
 import yaml
 from _repo import CHART, helm_template
 
+# The parts of the system model this check verifies.
+PARTS = ("api-gateway",)
+
 
 def _gateway_env() -> dict[str, dict]:
     for doc in helm_template():

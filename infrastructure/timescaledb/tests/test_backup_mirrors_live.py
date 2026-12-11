@@ -32,6 +32,9 @@ from pathlib import Path
 
 import pytest
 
+# The parts of the system model this check verifies.
+PARTS = ("db-backup", "notebook-backup")
+
 REPO = Path(__file__).resolve().parents[3]
 IMAGE = "industryflow-db-backup"
 NETWORK = "industryflow-network"

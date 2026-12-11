@@ -25,6 +25,9 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+# The parts of the system model this check verifies.
+PARTS = ("db-migrate", "alert-service-detector")
+
 asyncpg = pytest.importorskip("asyncpg")
 
 _ROOT = os.path.join(os.path.dirname(__file__), "..", "..", "..")

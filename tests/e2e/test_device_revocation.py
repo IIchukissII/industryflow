@@ -13,6 +13,9 @@ import httpx
 
 from harness import eventually, issue_device, send_reading
 
+# The parts of the system model this check verifies.
+PARTS = ("ingestion-edge", "device-crl-refresh")
+
 EDGE = "industryflow-ingestion-edge"
 
 

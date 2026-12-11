@@ -15,6 +15,9 @@ from urllib.parse import urlparse
 
 from _repo import load_yaml
 
+# The parts of the system model this check verifies.
+PARTS = ("ops-agent",)
+
 COMPOSE = load_yaml("docker-compose.yml")
 SERVICES = COMPOSE["services"]
 REACH = {"prometheus", "loki", "alertmanager"}

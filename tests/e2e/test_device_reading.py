@@ -11,6 +11,9 @@ import pytest
 
 from harness import equipment, eventually, reading, send_reading
 
+# The parts of the system model this check verifies.
+PARTS = ("ingestion-edge", "ingestion-service", "spark-streaming")
+
 
 @pytest.fixture(scope="module")
 def sensor(tenant):

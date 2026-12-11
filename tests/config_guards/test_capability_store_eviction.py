@@ -10,6 +10,9 @@ import re
 
 from _repo import CHART, ROOT, load_yaml
 
+# The parts of the system model this check verifies.
+PARTS = ("redis",)
+
 
 def _policy(args):
     joined = " ".join(str(a) for a in args)

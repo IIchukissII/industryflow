@@ -18,6 +18,9 @@ import pytest
 
 from harness import build_model, equipment, eventually, pretty, reading, send_reading, upload_model
 
+# The parts of the system model this check verifies.
+PARTS = ("api-gateway", "ml-service-api")
+
 SWITCH = "/api/platform/switches/stateful_features_enabled"
 SENSORS = ("temp_1", "flow_1")
 MEAN = "temp_1_mean"

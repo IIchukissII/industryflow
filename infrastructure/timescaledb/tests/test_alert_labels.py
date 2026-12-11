@@ -21,6 +21,9 @@ import uuid
 
 import pytest
 
+# The parts of the system model this check verifies.
+PARTS = ("db-migrate",)
+
 psycopg2 = pytest.importorskip("psycopg2")
 from psycopg2 import errors  # noqa: E402
 from industryflow_contracts import testing  # noqa: E402

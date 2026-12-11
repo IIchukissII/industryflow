@@ -12,6 +12,9 @@ import pytest
 
 from harness import Secret
 
+# The parts of the system model this check verifies.
+PARTS = ("notebook-hub", "notebook-sso", "frontend")
+
 
 @pytest.fixture
 def account(root, tenant):

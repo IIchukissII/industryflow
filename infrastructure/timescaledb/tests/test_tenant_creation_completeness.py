@@ -18,6 +18,9 @@ import glob
 import os
 import re
 
+# The parts of the system model this check verifies.
+PARTS = ("db-migrate",)
+
 _SCRIPTS = os.path.join(os.path.dirname(__file__), "..", "init-scripts")
 _CREATION = os.path.join(_SCRIPTS, "04-complete-tenant-creation.sql")
 
