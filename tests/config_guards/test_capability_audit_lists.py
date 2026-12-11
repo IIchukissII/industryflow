@@ -12,7 +12,7 @@ from _repo import ROOT
 
 from industryflow_contracts import capability_audit as audit
 
-# The parts this check verifies (ADR-0053 dec 5).
+# The parts of the system model this check verifies.
 PARTS = ("db-migrate",)
 
 SQL = (ROOT / "infrastructure" / "timescaledb" / "init-scripts" / "31-capability-audit.sql").read_text()

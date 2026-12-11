@@ -33,10 +33,13 @@ jobs:
       - run: pip install -r scripts/ci/requirements.txt ./libs/industryflow_contracts
       - name: Configuration guards
         run: pytest tests/config_guards -v
-      # The decision trace's gaps (ADR-0053 dec 5): reported on the run's summary, never failing it.
+      # The decision trace's gaps (ADR-0053 dec 5): reported on the run's summary; a gap never fails the
+      # job, the reporter failing does.
       - name: Decision trace gaps
         run: |
-          { echo '```'; python3 scripts/system-model.py gaps; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 scripts/system-model.py gaps > "$RUNNER_TEMP/gaps.txt"
+          cat "$RUNNER_TEMP/gaps.txt"
+          { echo '```'; cat "$RUNNER_TEMP/gaps.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
   # The object-store principals minio-init.sh creates, enforced by a real MinIO (the pinned build both
   # deployments run): each principal must be able to do its consumer's job and be refused everything

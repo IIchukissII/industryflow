@@ -15,7 +15,7 @@ from urllib.parse import urlparse
 
 from _repo import load_yaml
 
-# The parts this check verifies (ADR-0053 dec 5).
+# The parts of the system model this check verifies.
 PARTS = ("ops-agent",)
 
 COMPOSE = load_yaml("docker-compose.yml")

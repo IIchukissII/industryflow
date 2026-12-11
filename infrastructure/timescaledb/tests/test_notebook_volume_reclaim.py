@@ -20,7 +20,7 @@ import pytest
 import test_company_deletion_job as deletion_job
 from test_company_deletion_job import _as, _connect
 
-# The parts this check verifies (ADR-0053 dec 5).
+# The parts of the system model this check verifies.
 PARTS = ("db-migrate", "notebook-hub")
 
 # The deletion job's fixtures: a database, and a tenant with a deletion requested.

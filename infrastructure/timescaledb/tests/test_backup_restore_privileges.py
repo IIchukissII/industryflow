@@ -32,7 +32,7 @@ from pathlib import Path
 import pytest
 from industryflow_contracts import testing  # noqa: E402
 
-# The parts this check verifies (ADR-0053 dec 5).
+# The parts of the system model this check verifies.
 PARTS = ("db-backup",)
 
 psycopg2 = pytest.importorskip("psycopg2")

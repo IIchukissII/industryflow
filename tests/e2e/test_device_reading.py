@@ -11,7 +11,7 @@ import pytest
 
 from harness import equipment, eventually, reading, send_reading
 
-# The parts this check verifies (ADR-0053 dec 5).
+# The parts of the system model this check verifies.
 PARTS = ("ingestion-edge", "ingestion-service", "spark-streaming")
 
 

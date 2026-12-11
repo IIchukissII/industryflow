@@ -18,7 +18,7 @@ import glob
 import os
 import re
 
-# The parts this check verifies (ADR-0053 dec 5).
+# The parts of the system model this check verifies.
 PARTS = ("db-migrate",)
 
 _SCRIPTS = os.path.join(os.path.dirname(__file__), "..", "init-scripts")

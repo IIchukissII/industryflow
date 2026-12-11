@@ -24,7 +24,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 from edge_env import compose_env, helm_env  # noqa: E402
 
-# The parts this check verifies (ADR-0053 dec 5).
+# The parts of the system model this check verifies.
 PARTS = ("frontend",)
 
 FRONTEND = ROOT / "services" / "frontend"

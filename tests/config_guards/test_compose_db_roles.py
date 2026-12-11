@@ -12,7 +12,7 @@ import re
 
 from _repo import ROOT, load_yaml
 
-# The parts this check verifies (ADR-0053 dec 5).
+# The parts of the system model this check verifies.
 PARTS = ("db-migrate",)
 
 COMPOSE = load_yaml("docker-compose.yml")["services"]

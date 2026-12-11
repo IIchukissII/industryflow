@@ -23,7 +23,7 @@ import pytest
 
 from _repo import ROOT, find, helm_template, load_yaml
 
-# The parts this check verifies (ADR-0053 dec 5).
+# The parts of the system model this check verifies.
 PARTS = ("minio-init",)
 
 SCRIPT = (ROOT / "infrastructure" / "minio" / "minio-init.sh").read_text()

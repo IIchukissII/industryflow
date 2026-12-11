@@ -18,7 +18,7 @@ import uuid
 
 import pytest
 
-# The parts this check verifies (ADR-0053 dec 5).
+# The parts of the system model this check verifies.
 PARTS = ("db-migrate",)
 
 psycopg2 = pytest.importorskip("psycopg2")

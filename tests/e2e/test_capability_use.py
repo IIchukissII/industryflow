@@ -18,7 +18,7 @@ import pytest
 
 from harness import eventually, pretty
 
-# The parts this check verifies (ADR-0053 dec 5).
+# The parts of the system model this check verifies.
 PARTS = ("api-gateway", "notebook-hub", "notebook-sql-proxy", "notebook-tracking-gateway", "notebook-cold-broker")
 
 HEADER = "X-IF-Capability"

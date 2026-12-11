@@ -15,7 +15,7 @@ import urllib.parse
 import uuid
 from datetime import datetime, timedelta, timezone
 
-# The parts this check verifies (ADR-0053 dec 5).
+# The parts of the system model this check verifies.
 PARTS = ("ops-agent", "alertmanager", "loki")
 
 ALERTNAME = "IndustryFlowE2EOpsProbe"

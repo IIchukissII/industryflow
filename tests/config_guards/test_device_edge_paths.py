@@ -15,7 +15,7 @@ import re
 
 from _repo import ROOT, find, helm_template
 
-# The parts this check verifies (ADR-0053 dec 5).
+# The parts of the system model this check verifies.
 PARTS = ("ingestion-edge",)
 
 EDGE = (ROOT / "services/ingestion_edge/nginx.conf").read_text()

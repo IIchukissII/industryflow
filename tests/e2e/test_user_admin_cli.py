@@ -12,7 +12,7 @@ import uuid
 
 from harness import Secret
 
-# The parts this check verifies (ADR-0053 dec 5).
+# The parts of the system model this check verifies.
 PARTS = ("api-gateway",)
 
 SCRIPTS = ("docker", "compose", "run", "--rm", "--no-deps", "-T", "-v", "./scripts:/scripts:ro",

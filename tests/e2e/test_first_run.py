@@ -10,7 +10,7 @@ import uuid
 
 from harness import Edge, Secret, eventually
 
-# The parts this check verifies (ADR-0053 dec 5).
+# The parts of the system model this check verifies.
 PARTS = ("api-gateway", "ml-service-api")
 
 PROBES = ("/api/equipment", "/api/feature-configs")

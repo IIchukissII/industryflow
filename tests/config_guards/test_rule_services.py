@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from _repo import ROOT, load_yaml
 
-# The parts this check verifies (ADR-0053 dec 5).
+# The parts of the system model this check verifies.
 PARTS = ("prometheus",)
 
 RULES = [r for f in sorted((ROOT / "infrastructure" / "prometheus" / "rules").glob("*.yml"))

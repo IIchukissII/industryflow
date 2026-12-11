@@ -22,7 +22,7 @@ import pytest
 
 from harness import Secret
 
-# The parts this check verifies (ADR-0053 dec 5).
+# The parts of the system model this check verifies.
 PARTS = ("api-gateway",)
 
 NETWORK = "industryflow-network"

@@ -20,7 +20,7 @@ from harness import Secret, eventually, issue_device, pretty, send_reading
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "libs", "industryflow_contracts"))
 from industryflow_contracts import tenant_status  # noqa: E402
 
-# The parts this check verifies (ADR-0053 dec 5).
+# The parts of the system model this check verifies.
 PARTS = ("api-gateway", "tenant-delete", "ingestion-edge")
 
 DELETION_TIMEOUT = 1200

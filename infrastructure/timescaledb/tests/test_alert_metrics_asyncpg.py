@@ -21,7 +21,7 @@ from datetime import timedelta
 
 import pytest
 
-# The parts this check verifies (ADR-0053 dec 5).
+# The parts of the system model this check verifies.
 PARTS = ("db-migrate", "api-gateway")
 
 psycopg2 = pytest.importorskip("psycopg2")

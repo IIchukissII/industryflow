@@ -14,7 +14,7 @@ import re
 
 from _repo import ROOT
 
-# The parts this check verifies (ADR-0053 dec 5).
+# The parts of the system model this check verifies.
 PARTS = ("api-gateway", "ml-service-api", "frontend")
 
 GATEWAY = ROOT / "services" / "api_gateway"

@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-# The parts this check verifies (ADR-0053 dec 5).
+# The parts of the system model this check verifies.
 PARTS = ("device-crl-refresh",)
 
 SCRIPT = Path(__file__).resolve().parents[1] / "device-ca.sh"
