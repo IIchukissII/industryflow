@@ -31,6 +31,13 @@ def test_an_event_round_trips_through_the_writer():
     assert out["digest"] is None and out["reason"] is None
 
 
+def test_the_notebook_origins_ticket_is_recorded_as_its_own_audience():
+    """The single-use ticket that enters the notebook origin (ADR-0048 dec 3) is a handle of its own audience."""
+    fields = audit.event(audit.MINTED, plane="api_gateway", user="alice", company_id=CID,
+                         audience="notebook", handle_id=HID)
+    assert audit.decode({k.encode(): v.encode() for k, v in fields.items()})["audience"] == "notebook"
+
+
 @pytest.mark.parametrize("kw", [
     {"kind": "used"}, {"plane": "kernel"}, {"audience": "admin"}, {"company_id": "../x"},
     {"handle_id": "a-bearer-handle-is-not-an-id"},

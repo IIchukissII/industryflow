@@ -34,6 +34,8 @@ def test_the_contract_cannot_be_changed_at_runtime():
     ("1hour", 36330, (36330 - 900) // 3600 - 1),
 ])
 def test_latest_emitted_window(granularity, t, expected):
+    """A window is written once, when it closes (ADR-0006 dec 2): the newest written is the last one past its
+    lateness."""
     assert windows.latest_emitted_window(t, granularity) == expected
 
 

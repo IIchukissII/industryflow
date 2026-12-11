@@ -28,11 +28,16 @@ def test_every_name_the_platform_derives_from_a_tenant():
     # These are the names already in databases, registries and buckets: changing one orphans data.
     assert tenancy.tenant_token(CID) == TOKEN
     assert tenancy.schema_name(CID) == TOKEN
+    # The tenant's read-only role (ADR-0011) and its SQL-proxy login (ADR-0015).
     assert tenancy.reader_role_name(CID) == "tenant_reader_550e8400_e29b_41d4_a716_446655440000"
     assert tenancy.sql_login_name(CID) == "tenant_sqlproxy_550e8400_e29b_41d4_a716_446655440000"
+    # One prefix for experiments and registered models (ADR-0019 dec 5), and the one a deleted tenant's
+    # experiments are renamed under, outside every tenant's (ADR-0033 dec 4).
     assert tenancy.mlflow_name_prefix(CID) == TOKEN + "."
     assert tenancy.mlflow_deleted_name_prefix(CID) == "_deleted." + TOKEN + "."
+    # Artifacts and admitted uploads (ADR-0030) under the same name as their experiments.
     assert tenancy.mlflow_artifact_prefix(CID) == TOKEN + "/"
+    # The cold archive's prefix, under the object store's tenant policy (ADR-0025 dec 5).
     assert tenancy.cold_object_prefix(CID) == "tenant_550e8400-e29b-41d4-a716-446655440000"
 
 

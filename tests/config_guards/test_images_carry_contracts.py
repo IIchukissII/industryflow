@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
 """
-Every image whose code imports this package carries it, and every build supplies it.
+Every image whose code imports this package carries it, and every build supplies it: the one shared library
+every deployable is built with (ADR-0003 dec 7).
 
 The package reaches an image through a named build context (``COPY --from=contracts``), not through
 the service's own directory. That is three lists whose omission fails silently until a container
@@ -20,6 +21,9 @@ from pathlib import Path
 import pytest
 import yaml
 from _repo import ROOT
+
+# The parts of the system model this check verifies: every part built with the shared library.
+PARTS = ("libs/industryflow_contracts",)
 
 REPO = ROOT
 CONTEXT_DIR = "libs/industryflow_contracts"

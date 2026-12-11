@@ -80,6 +80,8 @@ def test_a_store_error_propagates():
 def test_the_key_layout():
     assert sessions.ended_session_key("abc") == "session-ended:abc"
     assert sessions.user_ended_key(USER) == f"sessions-ended-at:{USER}"
+    # The notebook session bound to the platform session it was opened from (ADR-0048 dec 4).
+    assert sessions.NOTEBOOK_SESSION_PREFIX == "notebook-session:"
 
 
 def test_a_read_that_hangs_propagates_as_a_timeout():

@@ -112,7 +112,7 @@ def mlflow_artifact_prefix(company_id) -> str:
     """The object-store key prefix of the tenant's MLflow artifacts and admitted uploads, ``tenant_<…>/``.
 
     A storage path, so a slash; the identifier-form token, so the artifacts sit under the same name as
-    the experiments that own them (ADR-0019 dec 5, ADR-0030 dec 4).
+    the experiments that own them (ADR-0019 dec 5; uploads, ADR-0030).
     """
     return tenant_token(company_id) + "/"
 

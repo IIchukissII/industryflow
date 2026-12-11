@@ -19,6 +19,15 @@ def test_a_reading_carries_the_required_fields_and_only_the_optional_ones_given(
     assert tuple(full) == readings.REQUIRED_FIELDS + readings.OPTIONAL_FIELDS
 
 
+@pytest.mark.parametrize("value, ok", [
+    (0, True), (-3.5, True), (1e150, True), (True, False), ("1", False), (None, False),
+    (float("nan"), False), (float("inf"), False), (1e151, False),
+])
+def test_a_value_is_a_finite_number_within_the_bound(value, ok):
+    """A reading without a usable value is refused (ADR-0044 dec 1)."""
+    assert readings.value_in_range(value) is ok
+
+
 def test_a_reading_names_no_tenant():
     # The tenant is the certificate's (ADR-0002 dec 3).
     assert not any("company" in f or "tenant" in f for f in readings.REQUIRED_FIELDS + readings.OPTIONAL_FIELDS)

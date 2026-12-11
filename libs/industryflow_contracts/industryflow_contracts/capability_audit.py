@@ -29,7 +29,7 @@ from typing import Any, Dict, List, Mapping, Optional
 
 from . import tenancy
 
-# The stream, in the capability store (ADR-0015 dec 7).
+# The stream, in the capability store (ADR-0042 dec 3).
 STREAM_KEY = "nbcap-audit"
 # Bound on undrained events (dec 7): approximately trimmed by every append. The writer deletes what it
 # has written, so the stream holds only the backlog; far above what one drain interval sees, and an

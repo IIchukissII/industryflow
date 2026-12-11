@@ -59,6 +59,17 @@ def test_a_check_in_a_parts_code_verifies_every_part_built_from_it():
     assert tr["checks"]["services/a/tests/test_x.py"][0] == {"a", "c"}
 
 
+def test_a_rule_unit_test_is_a_check():
+    tr = _trace({"infra/b.conf": "# ADR-0001 dec 3", "infra/b_test.yml": "# ADR-0001 dec 3"})
+    assert tr["checks"]["infra/b_test.yml"][0] == set()  # a check, in no part's code
+    COMPOSE["b"]["volumes"].append("./infra:/etc/infra:ro")
+    try:
+        tr = _trace({"infra/b.conf": "# ADR-0001 dec 3", "infra/b_test.yml": "# ADR-0001 dec 3"})
+    finally:
+        COMPOSE["b"]["volumes"].pop()
+    assert tr["gaps"] == [] and tr["checks"]["infra/b_test.yml"][0] == {"b"}
+
+
 def test_a_check_verifies_the_parts_it_names_and_only_the_decisions_it_cites():
     tr = _trace({"infra/b.conf": "# ADR-0001 dec 3, 4",
                  "tests/test_b.py": 'PARTS = ("b",)\n# ADR-0001 dec 3\n'})
@@ -68,6 +79,13 @@ def test_a_check_verifies_the_parts_it_names_and_only_the_decisions_it_cites():
 def test_a_named_part_brings_the_parts_built_from_the_same_code():
     tr = _trace({"services/a/x.py": "# ADR-0001 dec 2", "tests/test_a.py": 'PARTS = ("c",)\n# ADR-0001 dec 2\n'})
     assert tr["gaps"] == []
+
+
+def test_a_check_names_parts_by_the_code_they_are_built_from():
+    tr = _trace({"libs/l/m.py": "# ADR-0001 dec 1", "tests/test_l.py": 'PARTS = ("libs/l",)\n# ADR-0001 dec 1\n'})
+    assert tr["gaps"] == [] and tr["checks"]["tests/test_l.py"][0] == {"a", "c"}
+    tr = _trace({"tests/test_l.py": 'PARTS = ("libs/none",)\n'})
+    assert tr["unknown"] == {"tests/test_l.py": {"libs/none"}}
 
 
 def test_a_record_cited_whole_covers_and_is_covered_by_any_of_its_decisions():

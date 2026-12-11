@@ -7,11 +7,16 @@ shared buckets, and the buckets bracket the criterion's ingest p95 finely enough
 from __future__ import annotations
 
 import ast
+import tomllib
 
 from _repo import ROOT
 from industryflow_contracts.request_metrics import REQUEST_LATENCY_BUCKETS
 
-CRITERION_S = 0.5  # the ingest p95 at the device (ADR-0051 dec 3)
+# The pass criterion: the ingest p95 at the device (ADR-0051 dec 7), as the performance model holds it.
+CRITERION_S = tomllib.loads((ROOT / "deploy" / "performance-model.toml").read_text())["criteria"]["p95_ms"] / 1000
+
+# The parts of the system model this check verifies: every part built with the shared library.
+PARTS = ("libs/industryflow_contracts",)
 
 
 def _instrument_calls(tree):
