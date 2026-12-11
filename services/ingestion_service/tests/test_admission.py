@@ -238,7 +238,8 @@ def test_the_controlled_bound_is_shared_over_the_processes_never_above_the_evalu
 
 
 def test_the_controlled_bound_lapses_at_its_end_and_on_a_file_out_of_form(tmp_path):
-    """Past its end or out of form, the bound returns to the evaluated one (ADR-0054 dec 4, ADR-0055 dec 3)."""
+    """Past its end or out of form, the bound returns to the evaluated one (ADR-0055 dec 3), so a controller that
+    stops leaves the deployment at its evaluated allotment (ADR-0054 dec 4)."""
     s, path, c = _share(tmp_path)
     path.write_text(json.dumps({"value": 200, "until": 1100}))
     assert s.current() == 50

@@ -89,7 +89,7 @@ def test_list_files_scoped_to_tenant():
 
 
 def test_get_object_redirects_to_presigned_scoped_key():
-    """The kernel gets a presigned address, never an object-store credential (ADR-0012 dec 2)."""
+    """The kernel gets a presigned address, never a durable object-store credential (ADR-0012 dec 1)."""
     m = {}; tok = _handle(m); cold = FakeColdStore()
     r = _client(m, cold).get("/cold/object/year=2026/month=07/day=06/measurements.parquet",
                              headers=_auth(tok), follow_redirects=False)

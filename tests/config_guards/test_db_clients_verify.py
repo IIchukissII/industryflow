@@ -4,7 +4,7 @@
 
 """Every database client verifies the server, not merely encrypts (ADR-0017 dec 1): each Compose service that
 reaches TimescaleDB is given a TLS mode, every mode it is given defaults to verify-full, and every client's own
-default, when the mode is unset, is verify-full."""
+default, when the mode is unset, is verify-full. Read in Compose; the chart's clients are not read here."""
 from __future__ import annotations
 
 import re
@@ -32,7 +32,7 @@ def _env(service: dict) -> dict:
 
 
 def test_every_compose_database_client_is_given_a_verifying_mode():
-    unverified, without = [], []
+    unverified, without, checked = [], [], []
     for name, service in load_yaml("docker-compose.yml")["services"].items():
         env = _env(service)
         client = any(k in ("DB_HOST", "PGHOST") or k.endswith("_DB_HOST") for k in env) or any(
@@ -40,8 +40,11 @@ def test_every_compose_database_client_is_given_a_verifying_mode():
         modes = [m for v in env.values() for m in COMPOSE_DEFAULT.findall(v)]
         if client and not modes:
             without.append(name)
+        if client or modes:
+            checked.append(name)
         unverified += [f"{name}: {a or b}" for a, b in modes if (a or b) not in ("verify-full",) and "$" not in (a or b)]
     assert without == [], f"database clients given no TLS mode: {without}"
+    assert set(PARTS) == set(checked), "the parts this check names are the clients it reads"
     assert unverified == [], f"TLS modes that do not verify the server: {unverified}"
 
 

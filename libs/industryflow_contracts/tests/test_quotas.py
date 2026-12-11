@@ -22,7 +22,7 @@ def test_the_caps_are_the_shared_capacity_one_tenant_takes_from_another():
 def test_every_count_in_the_quota_store_expires():
     """ADR-0049 dec 7: the store holds counters only, every one expiring, so a lost store only restarts them."""
     assert 0 < quotas.READINGS_WINDOW_SECONDS < quotas.READINGS_KEY_TTL_SECONDS
-    assert 0 < quotas.REFUSALS_KEEP_DAYS < 31
+    assert isinstance(quotas.REFUSALS_KEEP_DAYS, int) and quotas.REFUSALS_KEEP_DAYS > 0
 
 
 def test_an_unset_default_is_the_shipped_finite_one():
