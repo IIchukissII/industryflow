@@ -15,14 +15,12 @@ from __future__ import annotations
 
 import re
 
-from _repo import helm_template, load_yaml
+from _repo import ALL_ON, helm_template, load_yaml
 
 # Names that hold a secret. An access key id is an identifier, not a secret.
 SECRET_NAME = re.compile(r"PASSWORD|SECRET|TOKEN|PRIVATE|_PASS\b|_PASS_|(?<!ACCESS)_KEY\b")
 # ${VAR} / $VAR as compose and a shell read them, $(VAR) as Kubernetes expands it.
 REFERENCE = re.compile(r"\$\{(\w+)|\$\((\w+)\)|\$\$?([A-Za-z_]\w*)")
-ALL_ON = ["--set", "notebookHub.enabled=true", "--set", "backup.enabled=true", "--set", "coldExport.enabled=true",
-          "--set", "tenantDelete.enabled=true"]
 
 
 def _references(argv) -> set[str]:

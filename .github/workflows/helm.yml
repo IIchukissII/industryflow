@@ -56,15 +56,7 @@ jobs:
       - name: Render (all toggles on)
         run: |
           helm template if deploy/helm/industryflow \
-            --set secrets.failOnPlaceholders=false \
-            --set networkPolicy.enabled=true \
-            --set notebookHub.enabled=true \
-            --set ingress.mtls.enabled=true \
-            --set observability.opsAgent.enabled=true \
-            --set secrets.data.OPS_AGENT_WEBHOOK_SECRET=ci-only-webhook-secret-of-32-chars-or-more \
-            --set observability.opsAgent.prometheusUrl=http://prometheus.monitoring:9090 \
-            --set observability.opsAgent.lokiUrl=http://loki.monitoring:3100 \
-            --set observability.opsAgent.alertmanagerUrl=http://alertmanager.monitoring:9093 > /dev/null
+            --set secrets.failOnPlaceholders=false -f deploy/helm/every-plane.yaml > /dev/null
       - name: The infrastructure agent refuses to render without its webhook secret
         run: |
           if helm template if deploy/helm/industryflow --set secrets.failOnPlaceholders=false \

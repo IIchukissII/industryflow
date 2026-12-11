@@ -5,8 +5,8 @@
 """The trace from a decision through the parts to the checks (ADR-0053 dec 5), read from the citations.
 
 The reader is scripts/system-model.py; these tests hold its rules on a model written here, then show it sees
-the repository: every part a check names is the model's, every Compose part's code is read, and a decision
-known to be verified on a part is found verified there.
+the repository: every part a check names is the model's, every part's code is read, from Compose or else from
+the chart, and a decision known to be verified on a part is found verified there.
 """
 
 from __future__ import annotations
@@ -35,7 +35,7 @@ def test_citations_read_each_decision(text, cites):
     assert sm.citations(text) == cites
 
 
-MODEL = {"parts": {"a": {}, "b": {}, "c": {}, "d": {"compose": False}}}
+MODEL = {"parts": {"a": {"helm": ["a"]}, "b": {}, "c": {}, "d": {"compose": False, "helm": ["d"]}}}
 COMPOSE = {
     "a": {"image": "img-a", "build": {"context": "./services/a", "additional_contexts": {"lib": "./libs/l"}}},
     "b": {"image": "img-b", "volumes": ["./infra/b.conf:/etc/b.conf:ro"]},
@@ -83,6 +83,36 @@ def test_the_shared_library_is_a_parts_code_and_a_file_in_no_part_is_reported():
     assert tr["unread"] == ["d"]
 
 
+def _chart(root):
+    """A chart under ``root``: part d's CronJob runs img-a and mounts a ConfigMap of its template, which loads
+    files/d.sh, a link to scripts/d.sh; part a's Deployment renders too."""
+    (root / "chart" / "templates").mkdir(parents=True)
+    (root / "chart" / "files").mkdir()
+    (root / "scripts").mkdir()
+    (root / "scripts" / "d.sh").write_text("# ADR-0001 dec 5\n")
+    (root / "chart" / "files" / "d.sh").symlink_to("../../scripts/d.sh")
+    (root / "chart" / "templates" / "d.yaml").write_text('data:\n  d.sh: {{ .Files.Get "files/d.sh" }}\n')
+    (root / "chart" / "templates" / "a.yaml").write_text("# ADR-0001 dec 6\n")
+    pod = {"containers": [{"image": "registry.example/img-a:1@sha256:00"}],
+           "volumes": [{"name": "s", "configMap": {"name": "d-script"}}]}
+    return [
+        {"kind": "CronJob", "metadata": {"name": "d", "labels": {"app.kubernetes.io/name": "d"}},
+         "spec": {"jobTemplate": {"spec": {"template": {"spec": pod}}}}, "_source": "chart/templates/d.yaml"},
+        {"kind": "ConfigMap", "metadata": {"name": "d-script"}, "_source": "chart/templates/d.yaml"},
+        {"kind": "Deployment", "metadata": {"name": "a", "labels": {"app.kubernetes.io/name": "a"}},
+         "spec": {"template": {"spec": {"containers": [{"image": "img-a"}]}}}, "_source": "chart/templates/a.yaml"},
+    ]
+
+
+def test_a_part_with_no_compose_service_is_read_from_the_chart(tmp_path):
+    chart = sm.chart_sources(MODEL, COMPOSE, _chart(tmp_path), root=tmp_path)
+    assert chart == {"d": ["chart/templates/d.yaml", "libs/l", "scripts/d.sh", "services/a"]}
+    tr = sm.read_trace(MODEL, COMPOSE, {"scripts/d.sh": "# ADR-0001 dec 5\n",
+                                        "chart/templates/a.yaml": "# ADR-0001 dec 6\n"}, chart)
+    assert {(p, c) for p, c, _ in tr["gaps"]} == {("d", ("ADR-0001", 5))}
+    assert tr["unread"] == [] and tr["outside"] == ["chart/templates/a.yaml"]
+
+
 def test_a_check_naming_a_part_the_model_lacks_is_reported():
     tr = _trace({"tests/test_z.py": 'PARTS = ("zz",)\n'})
     assert tr["unknown"] == {"tests/test_z.py": {"zz"}}
@@ -97,12 +127,17 @@ def test_every_part_a_check_names_is_the_models(trace):
     assert trace["unknown"] == {}
 
 
-def test_every_compose_part_has_code_the_trace_reads(trace):
-    """Each part in Compose is read from at least one path that exists: an empty or wrong source would hide
-    its citations and report it as constrained by nothing."""
-    sources = sm.part_sources(sm.tomllib.loads(sm.MODEL.read_text()), _compose())
-    empty = sorted(p for p, src in sources.items() if not src)
-    missing = sorted(f"{p}: {s}" for p, src in sources.items() for s in src if s and not (ROOT / s).exists())
+def test_every_part_has_code_the_trace_reads(trace):
+    """Each part is read, from Compose or else from the chart, from paths that exist: an empty or wrong source
+    would hide its citations and report it as constrained by nothing."""
+    model = sm.tomllib.loads(sm.MODEL.read_text())
+    sources = sm.part_sources(model, _compose())
+    chart = sm.chart_sources(model, _compose(), sm.render_chart())
+    assert trace["unread"] == []
+    assert set(chart).isdisjoint(sources)
+    empty = sorted(p for p, src in {**sources, **chart}.items() if not src)
+    missing = sorted(f"{p}: {s}" for p, src in {**sources, **chart}.items() for s in src
+                     if s and not (ROOT / s).exists())
     assert missing == []
     assert set(empty) <= set(_image_only())
 

@@ -19,7 +19,7 @@ from __future__ import annotations
 import re
 
 import pytest
-from _repo import ROOT, helm_template, load_yaml
+from _repo import ALL_ON, ROOT, helm_template, load_yaml
 
 # The parts of the system model this check verifies.
 PARTS = ("db-migrate",)
@@ -109,8 +109,7 @@ def test_the_runner_is_the_only_applier_on_compose():
 
 TOGGLES = {
     "defaults": [],
-    "everything": ["--set", "notebookHub.enabled=true", "--set", "tenantDelete.enabled=true",
-                   "--set", "coldExport.enabled=true"],
+    "everything": ALL_ON,
     "external-db": ["--set", "infra.timescaledb.inCluster=false",
                     "--set", "infra.timescaledb.external.host=db.example",
                     "--set-json", 'networkPolicy.externalEgress.timescaledb=[{"cidr":"192.0.2.10/32","port":5432}]'],
