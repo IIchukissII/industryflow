@@ -21,7 +21,7 @@ import subprocess
 
 import pytest
 
-from _repo import ROOT, find, helm_template, load_yaml
+from _repo import ALL_ON, ROOT, find, helm_template, load_yaml
 
 # The parts of the system model this check verifies.
 PARTS = ("minio-init",)
@@ -29,7 +29,6 @@ PARTS = ("minio-init",)
 SCRIPT = (ROOT / "infrastructure" / "minio" / "minio-init.sh").read_text()
 COMPOSE = load_yaml("docker-compose.yml")["services"]
 ROOT_KEYS = {"MINIO_ACCESS_KEY", "MINIO_SECRET_KEY"}
-ALL_ON = ["--set", "notebookHub.enabled=true", "--set", "backup.enabled=true", "--set", "coldExport.enabled=true"]
 
 
 def _principals() -> dict[str, tuple[str, str]]:

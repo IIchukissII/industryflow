@@ -15,12 +15,16 @@ reaches it: `a <- b (calls)`, b calls a.
 
 trace: each decision the parts' code cites, the parts whose code cites it and the checks that cite it on them.
 A part's code is what its Compose service is built from (its build context and additional contexts, or those of
-the service that builds its image) and the repository files it mounts; a check is a test file. A check verifies
+the service that builds its image) and the repository files it mounts; a part with no Compose service is read
+from the chart rendered with every plane on (deploy/helm/every-plane.yaml): the templates of its workloads and of
+the ConfigMaps and Secrets they mount, the chart files those load, and the build of each image it runs. A check
+is a test file. A check verifies
 the parts whose code holds it and the parts it names in a module-level ``PARTS`` tuple of the model's keys, each
 with the parts built from the same code.
 
 gaps: each part whose code cites a decision that no check on that part cites, with the code citing it; then the
-parts whose code the trace cannot read (no Compose service) and the citing files outside every part.
+parts whose code the trace cannot read (neither a Compose service nor a chart workload) and the citing files
+outside every part.
 """
 
 from __future__ import annotations
@@ -36,6 +40,10 @@ import tomllib
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 MODEL = ROOT / "deploy" / "system-model.toml"
 COMPOSE = ROOT / "docker-compose.yml"
+CHART = ROOT / "deploy" / "helm" / "industryflow"
+EVERY_PLANE = ROOT / "deploy" / "helm" / "every-plane.yaml"
+WORKLOADS = ("Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob")
+FILES = re.compile(r"\.Files\.(?:Get|Glob)\s+\"([^\"]+)\"")
 LINKS = ("calls", "stores", "hands_out", "after")
 CHECK = re.compile(r"(^|/)(test_[^/]*\.py|[^/]*_test\.py|[^/]*\.test\.[jt]sx?)$")
 # A citation: ADR-NNNN, optionally followed by its decisions: "dec 2", "dec 2, 5, 7", "dec 1-6", "dec 4/9",
@@ -129,6 +137,73 @@ def part_sources(model: dict, compose: dict) -> dict[str, list[str]]:
     return out
 
 
+def chart_sources(model: dict, compose: dict, docs: list[dict], root: pathlib.Path = ROOT,
+                  project: str = "industryflow") -> dict[str, list[str]]:
+    """The code of each part with no Compose service, read from the rendered chart ``docs`` (each with its template
+    as ``_source``): the templates its workloads render from, which hold their commands, and the templates of the
+    ConfigMaps and Secrets they mount; the chart files those templates load; and the code of the Compose service
+    that builds each image it runs (a Compose service builds ``<project>-<service>`` unless it names its image).
+    A part with a Compose service is read from Compose only: each part is read from one plane."""
+    builders: dict[str, list[str]] = {}
+    for name, c in compose.items():
+        b = c.get("build")
+        if b:
+            ctx = [b] if isinstance(b, str) else [b["context"], *(b.get("additional_contexts") or {}).values()]
+            builders[c.get("image") or f"{project}-{name}"] = ctx
+    mounted = {(d["kind"], d["metadata"]["name"]): d["_source"] for d in docs if d.get("kind") in ("ConfigMap", "Secret")}
+
+    def pod(d: dict) -> dict:
+        spec = d["spec"]["jobTemplate"]["spec"] if d["kind"] == "CronJob" else d["spec"]
+        return spec["template"]["spec"]
+
+    def loaded(template: str) -> set[str]:
+        out = set()
+        text = (root / template).read_text()
+        for pattern in FILES.findall(text):
+            for f in (root / template).parents[1].glob(pattern):
+                out.add(f.resolve().relative_to(root.resolve()).as_posix())
+        return out
+
+    out: dict[str, set[str]] = {}
+    for name, p in model["parts"].items():
+        if p.get("compose", True) and name in compose:
+            continue
+        names = set(p.get("helm", []))
+        for d in docs:
+            if d.get("kind") not in WORKLOADS or d["metadata"].get("labels", {}).get("app.kubernetes.io/name") not in names:
+                continue
+            spec = pod(d)
+            templates = {d["_source"]}
+            for v in spec.get("volumes") or []:
+                refs = [("ConfigMap", (v.get("configMap") or {}).get("name")), ("Secret", (v.get("secret") or {}).get("secretName"))]
+                for s in (v.get("projected") or {}).get("sources", []):
+                    refs += [("ConfigMap", (s.get("configMap") or {}).get("name")), ("Secret", (s.get("secret") or {}).get("name"))]
+                templates |= {mounted[r] for r in refs if r in mounted}
+            found = out.setdefault(name, set())
+            for t in templates:
+                found |= {t, *loaded(t)}
+            for c in [*spec.get("containers", []), *spec.get("initContainers", [])]:
+                image = c["image"].rsplit("/", 1)[-1].split("@")[0].split(":")[0]
+                found |= set(builders.get(image, []))
+    return {name: sorted(pathlib.PurePosixPath(f.removeprefix("./")).as_posix() for f in fs) for name, fs in out.items()}
+
+
+def render_chart() -> list[dict]:
+    """The chart rendered with every plane on, each document with its template as ``_source`` (repository path)."""
+    import yaml
+
+    out = subprocess.run(["helm", "template", "if", str(CHART), "--set", "secrets.failOnPlaceholders=false",
+                          "-f", str(EVERY_PLANE)], check=True, capture_output=True, text=True).stdout
+    docs = []
+    for chunk in out.split("\n---"):
+        source = re.search(r"^# Source: (\S+)", chunk, re.M)
+        doc = yaml.safe_load(chunk)
+        if doc and source:
+            doc["_source"] = (CHART.parent / source.group(1)).relative_to(ROOT).as_posix()
+            docs.append(doc)
+    return docs
+
+
 def _within(path: str, sources: list[str]) -> bool:
     return any(s == "" or path == s or path.startswith(s + "/") for s in sources)
 
@@ -151,11 +226,13 @@ def tracked(root: pathlib.Path = ROOT) -> list[str]:
     return [f for f in files.splitlines() if not f.endswith(".md")]
 
 
-def read_trace(model: dict, compose: dict, files: dict[str, str]) -> dict:
+def read_trace(model: dict, compose: dict, files: dict[str, str], chart: dict[str, list[str]] | None = None) -> dict:
     """The trace (ADR-0053 dec 5) over ``files`` (path -> text): ``code`` {part: {citation: [files]}}, ``checks``
     {file: (parts, citations)}, ``gaps`` [(part, citation, files)], ``unread`` parts with no code, ``outside``
     citing code files in no part, ``unknown`` {check: parts it names that the model lacks}."""
     sources = part_sources(model, compose)
+    for name, found in (chart or {}).items():
+        sources[name] = sorted({*sources.get(name, []), *found})
     code: dict[str, dict] = {p: {} for p in sources}
     checks: dict[str, tuple[set[str], set]] = {}
     outside: list[str] = []
@@ -197,7 +274,8 @@ def repo_trace() -> dict:
             texts[f] = (ROOT / f).read_text()
         except (UnicodeDecodeError, FileNotFoundError, IsADirectoryError):
             continue
-    return read_trace(tomllib.loads(MODEL.read_text()), yaml.safe_load(COMPOSE.read_text())["services"], texts)
+    model, compose = tomllib.loads(MODEL.read_text()), yaml.safe_load(COMPOSE.read_text())["services"]
+    return read_trace(model, compose, texts, chart_sources(model, compose, render_chart()))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -249,7 +327,7 @@ def _print_gaps(tr: dict) -> int:
         print(f"{part}\t{label(c)}\t{', '.join(where)}")
     print(f"# {len(tr['gaps'])} gap(s): a part whose code cites a decision no check on it cites (ADR-0053 dec 5)")
     if tr["unread"]:
-        print(f"# parts whose code the trace does not read (no Compose service): {', '.join(tr['unread'])}")
+        print(f"# parts whose code the trace does not read (no Compose service, no chart workload): {', '.join(tr['unread'])}")
     if tr["outside"]:
         print(f"# {len(tr['outside'])} citing file(s) in no part: {', '.join(tr['outside'])}")
     for f, names in sorted(tr["unknown"].items()):

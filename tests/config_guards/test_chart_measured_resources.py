@@ -16,7 +16,7 @@ import re
 import tomllib
 
 import pytest
-from _repo import ROOT, helm_template
+from _repo import ALL_ON, ROOT, helm_template
 
 NEED = tomllib.loads((ROOT / "deploy" / "host-memory.toml").read_text())
 VALUES = (ROOT / "deploy" / "helm" / "industryflow" / "values.yaml").read_text()
@@ -26,12 +26,7 @@ host_memory = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(host_memory)
 
 # Every long-running workload the chart can run: the optional ones switched on.
-FULL = ("--set", "networkPolicy.enabled=true", "--set", "notebookHub.enabled=true",
-        "--set", "observability.opsAgent.enabled=true",
-        "--set", "secrets.data.OPS_AGENT_WEBHOOK_SECRET=ci-only-webhook-secret-of-32-chars-or-more",
-        "--set", "observability.opsAgent.prometheusUrl=http://prometheus.monitoring:9090",
-        "--set", "observability.opsAgent.lokiUrl=http://loki.monitoring:3100",
-        "--set", "observability.opsAgent.alertmanagerUrl=http://alertmanager.monitoring:9093")
+FULL = tuple(ALL_ON)
 LONG_RUNNING = ("Deployment", "StatefulSet", "DaemonSet")
 
 
