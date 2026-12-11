@@ -3,7 +3,7 @@
 #
 # Every optional plane of the chart switched on, so a render holds every workload the chart can run: the chart
 # guards, the Helm workflow and the system model's trace render with -f this file. Not an install's values: the
-# agent's addresses and webhook secret here are placeholders.
+# agent's addresses are placeholders and its webhook secret a CHANGE_ME the chart refuses on an install.
 notebookHub:
   enabled: true
 ingress:
@@ -17,4 +17,4 @@ observability:
     alertmanagerUrl: http://alertmanager.monitoring:9093
 secrets:
   data:
-    OPS_AGENT_WEBHOOK_SECRET: placeholder-webhook-secret-of-32-chars-or-more
+    OPS_AGENT_WEBHOOK_SECRET: CHANGE_ME-webhook-secret-of-32-chars-or-more
