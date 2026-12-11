@@ -18,6 +18,9 @@ import pytest
 
 from harness import eventually, pretty
 
+# The parts this check verifies (ADR-0053 dec 5).
+PARTS = ("api-gateway", "notebook-hub", "notebook-sql-proxy", "notebook-tracking-gateway", "notebook-cold-broker")
+
 HEADER = "X-IF-Capability"
 # Longer than the writer's idle read plus one batch (capability_audit_drain.block_ms, BATCH).
 WRITER_SETTLE_SECONDS = 15

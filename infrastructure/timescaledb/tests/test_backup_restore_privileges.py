@@ -32,6 +32,9 @@ from pathlib import Path
 import pytest
 from industryflow_contracts import testing  # noqa: E402
 
+# The parts this check verifies (ADR-0053 dec 5).
+PARTS = ("db-backup",)
+
 psycopg2 = pytest.importorskip("psycopg2")
 
 REPO = Path(__file__).resolve().parents[3]

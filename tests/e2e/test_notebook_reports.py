@@ -12,6 +12,9 @@ import pytest
 
 from harness import Secret, eventually
 
+# The parts this check verifies (ADR-0053 dec 5).
+PARTS = ("notebook-hub", "notebook-analytics")
+
 SPAWN_SECONDS = 180
 ABSENT = ["api/kernels", "api/sessions", "api/contents", "files/x.ipynb", "api/terminals",
           "api/kernelspecs", "api/nbconvert", "lab", "tree", "voila", "edit/x"]

@@ -22,6 +22,9 @@ import pytest
 
 from harness import Secret
 
+# The parts this check verifies (ADR-0053 dec 5).
+PARTS = ("api-gateway",)
+
 NETWORK = "industryflow-network"
 EDGE_CONTAINER = "industryflow-frontend"
 PATHS = ("/auth/jwt/login", "/auth/login")

@@ -24,6 +24,9 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 from edge_env import compose_env, helm_env  # noqa: E402
 
+# The parts this check verifies (ADR-0053 dec 5).
+PARTS = ("frontend",)
+
 FRONTEND = ROOT / "services" / "frontend"
 TEMPLATE = (FRONTEND / "nginx.conf.template").read_text()
 ENTRYPOINT = (FRONTEND / "docker-entrypoint-edge.sh").read_text()

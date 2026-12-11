@@ -16,6 +16,9 @@ import re
 
 from _repo import helm_template, load_yaml
 
+# The parts this check verifies (ADR-0053 dec 5).
+PARTS = ("prometheus",)
+
 COMPOSE = load_yaml("docker-compose.yml")["services"]
 WATCH = COMPOSE["device-crl-refresh"]
 RULES = [r for g in load_yaml("infrastructure/prometheus/rules/compose.yml")["groups"] for r in g["rules"]]

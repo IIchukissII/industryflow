@@ -23,6 +23,9 @@ import pytest
 
 from _repo import ROOT, find, helm_template, load_yaml
 
+# The parts this check verifies (ADR-0053 dec 5).
+PARTS = ("minio-init",)
+
 SCRIPT = (ROOT / "infrastructure" / "minio" / "minio-init.sh").read_text()
 COMPOSE = load_yaml("docker-compose.yml")["services"]
 ROOT_KEYS = {"MINIO_ACCESS_KEY", "MINIO_SECRET_KEY"}

@@ -10,6 +10,9 @@ import re
 
 from _repo import CHART, ROOT, load_yaml
 
+# The parts this check verifies (ADR-0053 dec 5).
+PARTS = ("redis",)
+
 
 def _policy(args):
     joined = " ".join(str(a) for a in args)

@@ -35,6 +35,9 @@ import uuid
 
 import pytest
 
+# The parts this check verifies (ADR-0053 dec 5).
+PARTS = ("db-migrate", "notebook-sql-proxy")
+
 psycopg2 = pytest.importorskip("psycopg2")
 from psycopg2 import errors  # noqa: E402
 from industryflow_contracts import testing  # noqa: E402

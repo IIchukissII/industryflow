@@ -25,6 +25,9 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+# The parts this check verifies (ADR-0053 dec 5).
+PARTS = ("db-migrate", "api-gateway")
+
 psycopg2 = pytest.importorskip("psycopg2")
 from psycopg2 import errors  # noqa: E402
 

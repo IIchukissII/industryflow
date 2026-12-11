@@ -14,6 +14,9 @@ import pytest
 
 from harness import build_model, equipment, eventually, pretty, reading, send_reading, upload_model
 
+# The parts this check verifies (ADR-0053 dec 5).
+PARTS = ("ml-service-api", "api-gateway", "mlflow")
+
 SENSORS = ("temp_1", "flow_1")
 
 # Built in the authoring image, which carries the serving stack's MLflow and scikit-learn: a model

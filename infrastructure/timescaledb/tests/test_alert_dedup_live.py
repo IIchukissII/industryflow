@@ -21,6 +21,9 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+# The parts this check verifies (ADR-0053 dec 5).
+PARTS = ("db-migrate", "alert-service-detector")
+
 asyncpg = pytest.importorskip("asyncpg")
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "..", "services", "alert_service", "worker"))

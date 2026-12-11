@@ -13,6 +13,9 @@ import pytest
 
 from harness import Edge, Secret, eventually
 
+# The parts this check verifies (ADR-0053 dec 5).
+PARTS = ("api-gateway", "ml-service-api")
+
 # One route answered by the gateway and one by the ML service, each re-reading the account.
 PROBES = ("/api/equipment", "/api/feature-configs")
 

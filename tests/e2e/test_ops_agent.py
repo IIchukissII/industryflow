@@ -15,6 +15,9 @@ import urllib.parse
 import uuid
 from datetime import datetime, timedelta, timezone
 
+# The parts this check verifies (ADR-0053 dec 5).
+PARTS = ("ops-agent", "alertmanager", "loki")
+
 ALERTNAME = "IndustryFlowE2EOpsProbe"
 NOTE_TIMEOUT = 240  # the router's group wait (30 s) plus the agent's evidence and model call
 

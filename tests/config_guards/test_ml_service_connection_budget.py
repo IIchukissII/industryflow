@@ -19,6 +19,9 @@ import tomllib
 
 from _repo import ROOT, load_yaml
 
+# The parts this check verifies (ADR-0053 dec 5).
+PARTS = ("ml-service-api",)
+
 INIT = ROOT / "infrastructure" / "timescaledb" / "init-scripts"
 
 

@@ -19,6 +19,9 @@ import re
 import yaml
 from _repo import ROOT
 
+# The parts this check verifies (ADR-0053 dec 5).
+PARTS = ("ingestion-edge", "ingestion-service")
+
 EDGE = ROOT / "services" / "ingestion_edge"
 CONF = (EDGE / "nginx.conf").read_text()
 MAIN = (EDGE / "nginx-main.conf").read_text()

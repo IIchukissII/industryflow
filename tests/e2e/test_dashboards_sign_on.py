@@ -12,6 +12,9 @@ import json
 
 import pytest
 
+# The parts this check verifies (ADR-0053 dec 5).
+PARTS = ("grafana", "api-gateway", "frontend")
+
 PROBE = "/grafana/api/user"
 HEADER = "X-IF-Dashboards-Assertion"
 

@@ -19,6 +19,9 @@ import shlex
 
 from _repo import ROOT
 
+# The parts this check verifies (ADR-0053 dec 5).
+PARTS = ("spark-streaming",)
+
 JOBS = ROOT / "services" / "spark_jobs"
 SCRIPT_NAME = "patch-spark-jars.sh"
 SCRIPT = (JOBS / SCRIPT_NAME).read_text()

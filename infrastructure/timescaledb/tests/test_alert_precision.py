@@ -17,6 +17,9 @@ import uuid
 import pytest
 from industryflow_contracts import testing  # noqa: E402
 
+# The parts this check verifies (ADR-0053 dec 5).
+PARTS = ("db-migrate",)
+
 psycopg2 = pytest.importorskip("psycopg2")
 
 

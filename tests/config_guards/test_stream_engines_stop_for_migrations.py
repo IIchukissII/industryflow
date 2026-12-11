@@ -18,6 +18,9 @@ import subprocess
 
 from _repo import ROOT, helm_template, load_yaml
 
+# The parts this check verifies (ADR-0053 dec 5).
+PARTS = ("spark-streaming",)
+
 
 def _compose_engines() -> set[str]:
     services = load_yaml("docker-compose.yml")["services"]

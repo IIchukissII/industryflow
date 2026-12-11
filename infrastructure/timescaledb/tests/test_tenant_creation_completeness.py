@@ -18,6 +18,9 @@ import glob
 import os
 import re
 
+# The parts this check verifies (ADR-0053 dec 5).
+PARTS = ("db-migrate",)
+
 _SCRIPTS = os.path.join(os.path.dirname(__file__), "..", "init-scripts")
 _CREATION = os.path.join(_SCRIPTS, "04-complete-tenant-creation.sql")
 

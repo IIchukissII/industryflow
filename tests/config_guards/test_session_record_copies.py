@@ -16,6 +16,9 @@ import ast
 from _repo import ROOT
 from industryflow_contracts import sessions
 
+# The parts this check verifies (ADR-0053 dec 5).
+PARTS = ("api-gateway", "ml-service-api")
+
 PREFIXES = (sessions.ENDED_SESSION_PREFIX, sessions.USER_ENDED_PREFIX, sessions.ROTATED_REFRESH_PREFIX)
 PACKAGE = ROOT / "libs" / "industryflow_contracts" / "industryflow_contracts"
 

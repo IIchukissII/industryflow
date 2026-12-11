@@ -29,6 +29,9 @@ import pytest
 from botocore.config import Config
 from botocore.exceptions import ClientError
 
+# The parts this check verifies (ADR-0053 dec 5).
+PARTS = ("minio-init",)
+
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "infrastructure" / "minio" / "minio-init.sh"
 ENDPOINT = os.environ.get("MINIO_TEST_ENDPOINT", "")

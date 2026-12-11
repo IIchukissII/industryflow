@@ -14,6 +14,9 @@ import re
 
 from _repo import ROOT
 
+# The parts this check verifies (ADR-0053 dec 5).
+PARTS = ("api-gateway", "ml-service-api", "frontend")
+
 GATEWAY = ROOT / "services" / "api_gateway"
 ML = ROOT / "services" / "ml_service" / "api"
 FRONTEND = ROOT / "services" / "frontend" / "src"

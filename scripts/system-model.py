@@ -3,25 +3,44 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""The system model's dependants of a part (ADR-0053 dec 2): what a change to it reaches, read from the model.
+"""The system model read for a change (ADR-0053 dec 2) and for its trace (ADR-0053 dec 5).
 
     python3 scripts/system-model.py dependants <part> [--all]
+    python3 scripts/system-model.py trace [ADR-NNNN [dec N]]
+    python3 scripts/system-model.py gaps
 
-A part's dependants are the parts that list it under calls, stores, hands_out or after, and the readers of the
-streams it writes (and the outside tools that read them). --all follows them on, each named once with the path
-that reaches it: `a <- b (calls)`, b calls a.
+dependants: the parts that list the part under calls, stores, hands_out or after, and the readers of the streams
+it writes (and the outside tools that read them). --all follows them on, each named once with the path that
+reaches it: `a <- b (calls)`, b calls a.
+
+trace: each decision the parts' code cites, the parts whose code cites it and the checks that cite it on them.
+A part's code is what its Compose service is built from (its build context and additional contexts, or those of
+the service that builds its image) and the repository files it mounts; a check is a test file. A check verifies
+the parts whose code holds it and the parts it names in a module-level ``PARTS`` tuple of the model's keys, each
+with the parts built from the same code.
+
+gaps: each part whose code cites a decision that no check on that part cites, with the code citing it; then the
+parts whose code the trace cannot read (no Compose service) and the citing files outside every part.
 """
 
 from __future__ import annotations
 
 import argparse
+import ast
 import pathlib
+import re
+import subprocess
 import sys
 import tomllib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 MODEL = ROOT / "deploy" / "system-model.toml"
+COMPOSE = ROOT / "docker-compose.yml"
 LINKS = ("calls", "stores", "hands_out", "after")
+CHECK = re.compile(r"(^|/)(test_[^/]*\.py|[^/]*_test\.py|[^/]*\.test\.[jt]sx?)$")
+# A citation: ADR-NNNN, optionally followed by its decisions: "dec 2", "dec 2, 5, 7", "dec 1-6", "dec 4/9",
+# "dec 6, dec 8".
+CITE = re.compile(r"ADR-(\d{4})(?:\s+decs?\s+(\d+(?:\s*(?:,|/|-|–|and)\s*(?:decs?\s+)?\d+)*))?")
 
 
 def direct(model: dict, part: str) -> dict[str, str]:
@@ -59,13 +78,142 @@ def reached(model: dict, part: str) -> dict[str, list[str]]:
     return seen
 
 
+def citations(text: str) -> set[tuple[str, int | None]]:
+    """Each decision ``text`` cites, as (ADR-NNNN, decision number); a record cited without a decision is (ADR, None)."""
+    out: set[tuple[str, int | None]] = set()
+    for m in CITE.finditer(text):
+        adr = f"ADR-{m.group(1)}"
+        if not m.group(2):
+            out.add((adr, None))
+            continue
+        for piece in re.split(r"\s*(?:,|/|and)\s*", re.sub(r"decs?\s+", "", m.group(2))):
+            a, _, b = piece.partition("-") if "-" in piece else piece.partition("–")
+            lo, hi = int(a), int(b or a)
+            out.update((adr, n) for n in range(lo, max(lo, hi) + 1))
+    return out
+
+
+def label(cite: tuple[str, int | None]) -> str:
+    return cite[0] if cite[1] is None else f"{cite[0]} dec {cite[1]}"
+
+
+def part_sources(model: dict, compose: dict) -> dict[str, list[str]]:
+    """Each Compose part's code as repository paths, a file or a directory: its build context and additional
+    contexts, or those of the service that builds its image, and the repository files and directories it
+    mounts. A part not in Compose has none."""
+    def contexts(c: dict) -> list[str]:
+        b = c.get("build")
+        if not b:
+            return []
+        if isinstance(b, str):
+            return [b]
+        return [b["context"], *(b.get("additional_contexts") or {}).values()]
+
+    def norm(path: str) -> str:
+        p = pathlib.PurePosixPath(path.removeprefix("./")).as_posix()
+        return "" if p == "." else p
+
+    out: dict[str, list[str]] = {}
+    for name, p in model["parts"].items():
+        if not p.get("compose", True) or name not in compose:
+            continue
+        c = compose[name]
+        found = contexts(c)
+        if not found and c.get("image"):
+            found = next((contexts(o) for o in compose.values() if o.get("image") == c["image"] and contexts(o)), [])
+        for v in c.get("volumes") or []:
+            src = (v.split(":")[0] if isinstance(v, str) else v.get("source", "")) or ""
+            if src.startswith("."):
+                found.append(src)
+        out[name] = sorted({norm(f) for f in found})
+    return out
+
+
+def _within(path: str, sources: list[str]) -> bool:
+    return any(s == "" or path == s or path.startswith(s + "/") for s in sources)
+
+
+def named_parts(text: str) -> set[str]:
+    """The parts a check names: the strings of its module-level ``PARTS`` tuple."""
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return set()
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "PARTS" for t in node.targets):
+            return {e.value for e in getattr(node.value, "elts", []) if isinstance(e, ast.Constant)}
+    return set()
+
+
+def tracked(root: pathlib.Path = ROOT) -> list[str]:
+    """The repository's tracked files, the documents (*.md) left out: they are manuals or notes, not code."""
+    files = subprocess.run(["git", "ls-files"], cwd=root, check=True, capture_output=True, text=True).stdout
+    return [f for f in files.splitlines() if not f.endswith(".md")]
+
+
+def read_trace(model: dict, compose: dict, files: dict[str, str]) -> dict:
+    """The trace (ADR-0053 dec 5) over ``files`` (path -> text): ``code`` {part: {citation: [files]}}, ``checks``
+    {file: (parts, citations)}, ``gaps`` [(part, citation, files)], ``unread`` parts with no code, ``outside``
+    citing code files in no part, ``unknown`` {check: parts it names that the model lacks}."""
+    sources = part_sources(model, compose)
+    code: dict[str, dict] = {p: {} for p in sources}
+    checks: dict[str, tuple[set[str], set]] = {}
+    outside: list[str] = []
+    unknown: dict[str, set[str]] = {}
+    for path, text in sorted(files.items()):
+        cites = citations(text)
+        holders = {p for p, src in sources.items() if _within(path, src)}
+        if CHECK.search(path):
+            named = named_parts(text) if path.endswith(".py") else set()
+            if named - set(model["parts"]):
+                unknown[path] = named - set(model["parts"])
+            named &= set(model["parts"])
+            same = {q for q, src in sources.items() for n in named if sources.get(n) == src}
+            checks[path] = (holders | named | same, cites)
+        elif cites:
+            if not holders:
+                outside.append(path)
+            for p in holders:
+                for c in cites:
+                    code[p].setdefault(c, []).append(path)
+    gaps = []
+    for part, cited in sorted(code.items()):
+        on_part = set().union(*(c for parts, c in checks.values() if part in parts)) if checks else set()
+        records = {adr for adr, _ in on_part}
+        for c, where in sorted(cited.items(), key=lambda kv: (kv[0][0], kv[0][1] or 0)):
+            covered = c in on_part or (c[0], None) in on_part if c[1] is not None else c[0] in records
+            if not covered:
+                gaps.append((part, c, where))
+    unread = sorted(p for p in model["parts"] if p not in sources)
+    return {"code": code, "checks": checks, "gaps": gaps, "unread": unread, "outside": outside, "unknown": unknown}
+
+
+def repo_trace() -> dict:
+    import yaml  # the guards' reader; only the trace needs it
+
+    texts = {}
+    for f in tracked():
+        try:
+            texts[f] = (ROOT / f).read_text()
+        except (UnicodeDecodeError, FileNotFoundError, IsADirectoryError):
+            continue
+    return read_trace(tomllib.loads(MODEL.read_text()), yaml.safe_load(COMPOSE.read_text())["services"], texts)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="command", required=True)
     d = sub.add_parser("dependants", help="the parts a change to a part reaches")
     d.add_argument("part")
     d.add_argument("--all", action="store_true", help="follow the dependants on")
+    t = sub.add_parser("trace", help="each decision the parts' code cites, its parts and the checks on them")
+    t.add_argument("decision", nargs="*", help="ADR-NNNN [dec N]: only that record or decision")
+    sub.add_parser("gaps", help="the parts whose code cites a decision no check on them cites")
     a = ap.parse_args(argv)
+    if a.command == "trace":
+        return _print_trace(repo_trace(), citations(" ".join(a.decision)) if a.decision else set())
+    if a.command == "gaps":
+        return _print_gaps(repo_trace())
     model = tomllib.loads(MODEL.read_text())
     if a.part not in model["parts"]:
         print(f"system-model: no part {a.part!r} in {MODEL.relative_to(ROOT)}", file=sys.stderr)
@@ -76,6 +224,36 @@ def main(argv: list[str] | None = None) -> int:
     else:
         for dep, how in sorted(direct(model, a.part).items()):
             print(f"{dep}\t{how}")
+    return 0
+
+
+def _print_trace(tr: dict, only: set) -> int:
+    by_cite: dict[tuple, dict[str, list[str]]] = {}
+    for part, cited in tr["code"].items():
+        for c in cited:
+            if not only or c in only or (c[0], None) in only:
+                checks = sorted(f for f, (parts, cs) in tr["checks"].items()
+                                if part in parts and (c in cs or (c[0], None) in cs or (c[1] is None and c[0] in {x for x, _ in cs})))
+                by_cite.setdefault(c, {})[part] = checks
+    for c in sorted(by_cite, key=lambda c: (c[0], c[1] or 0)):
+        print(label(c))
+        for part, checks in sorted(by_cite[c].items()):
+            print(f"  {part}\t{len(checks)} check(s)" + ("" if checks else "\tGAP"))
+            for f in checks:
+                print(f"    {f}")
+    return 0
+
+
+def _print_gaps(tr: dict) -> int:
+    for part, c, where in tr["gaps"]:
+        print(f"{part}\t{label(c)}\t{', '.join(where)}")
+    print(f"# {len(tr['gaps'])} gap(s): a part whose code cites a decision no check on it cites (ADR-0053 dec 5)")
+    if tr["unread"]:
+        print(f"# parts whose code the trace does not read (no Compose service): {', '.join(tr['unread'])}")
+    if tr["outside"]:
+        print(f"# {len(tr['outside'])} citing file(s) in no part: {', '.join(tr['outside'])}")
+    for f, names in sorted(tr["unknown"].items()):
+        print(f"# {f} names parts the model lacks: {', '.join(sorted(names))}")
     return 0
 
 

@@ -12,6 +12,9 @@ import pytest
 
 from harness import Secret
 
+# The parts this check verifies (ADR-0053 dec 5).
+PARTS = ("notebook-hub", "notebook-sso", "frontend")
+
 
 @pytest.fixture
 def account(root, tenant):

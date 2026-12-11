@@ -17,6 +17,9 @@ import re
 
 from _repo import load_yaml
 
+# The parts this check verifies (ADR-0053 dec 5).
+PARTS = ("promtail",)
+
 COMPOSE = load_yaml("docker-compose.yml")
 PROMTAIL = load_yaml("infrastructure/promtail/promtail-config.yml")
 

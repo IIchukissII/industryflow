@@ -21,6 +21,9 @@ import re
 import pytest
 from _repo import ROOT, helm_template, load_yaml
 
+# The parts this check verifies (ADR-0053 dec 5).
+PARTS = ("db-migrate",)
+
 SCRIPTS = ROOT / "infrastructure" / "timescaledb" / "init-scripts"
 COMPOSE = load_yaml("docker-compose.yml")["services"]
 KIND = re.compile(r"^(?:--|#) *migration-kind: *(\w+) *$", re.M)

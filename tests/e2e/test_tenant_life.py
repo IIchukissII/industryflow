@@ -20,6 +20,9 @@ from harness import Secret, eventually, issue_device, pretty, send_reading
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "libs", "industryflow_contracts"))
 from industryflow_contracts import tenant_status  # noqa: E402
 
+# The parts this check verifies (ADR-0053 dec 5).
+PARTS = ("api-gateway", "tenant-delete", "ingestion-edge")
+
 DELETION_TIMEOUT = 1200
 # A suspension reaches ingestion with the next publish of the stream; past a few intervals it never will.
 REFUSAL_TIMEOUT = 3 * tenant_status.PUBLISH_INTERVAL_SECONDS

@@ -32,6 +32,9 @@ from pathlib import Path
 
 import pytest
 
+# The parts this check verifies (ADR-0053 dec 5).
+PARTS = ("db-backup", "notebook-backup")
+
 REPO = Path(__file__).resolve().parents[3]
 IMAGE = "industryflow-db-backup"
 NETWORK = "industryflow-network"

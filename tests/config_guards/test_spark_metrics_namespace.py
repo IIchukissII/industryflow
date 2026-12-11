@@ -13,6 +13,9 @@ import re
 
 from _repo import ROOT
 
+# The parts this check verifies (ADR-0053 dec 5).
+PARTS = ("spark-streaming",)
+
 JOBS = sorted((ROOT / "services" / "spark_jobs").glob("Dockerfile.*"))
 
 
