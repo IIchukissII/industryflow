@@ -237,6 +237,7 @@ def test_the_account_changing_ends_it(world, company_flags, change):
 
 
 def test_a_role_change_reaches_the_hub(world):
+    """The identity is the account's now, so the hub's re-check sees the change (ADR-0014 dec 7)."""
     cookie, _ = _nb_cookie(_entered(world))
     world.user.role = "observer"
     assert _verify(world, cookie).headers["X-IF-Role"] == "observer"

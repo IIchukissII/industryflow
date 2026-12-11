@@ -58,6 +58,7 @@ def _sql_record(company_id, handle_id=None, audience="sql"):
 
 @pytest.mark.asyncio
 async def test_valid_handle_binds_tenant_and_relays():
+    """The kernel presents its handle only; the proxy opens the database session itself (ADR-0012 dec 2)."""
     cid = str(uuid.uuid4())
     store = await _store({f"{b._KEY_PREFIX}good": _sql_record(cid)})
     backends = []

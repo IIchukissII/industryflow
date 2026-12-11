@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
 """
-Gateway orchestration tests (ADR-0019): bearer auth, request/response tenant-scoping, id-ownership
+Gateway orchestration tests (ADR-0019; the gateway mediates all tenant tracking, ADR-0013 dec 2): bearer auth, request/response tenant-scoping, id-ownership
 refusal, and artifact pre-signing — driven through a fake MLflow upstream + store, no real MLflow.
 """
 import json

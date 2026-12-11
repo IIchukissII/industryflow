@@ -2,8 +2,9 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""The worker's latest-value snapshot store: tenant-scoped keys, the freshness bound, and a reading kept
-as one write and a snapshot read as one, on the store the worker runs (industryflow_contracts.testing).
+"""The worker's latest-value snapshot store: the serving side's only state, no window (ADR-0023 dec 7),
+tenant-scoped keys, the freshness bound, and a reading kept as one write and a snapshot read as one, on the store
+the worker runs (industryflow_contracts.testing).
 """
 import asyncio
 import os

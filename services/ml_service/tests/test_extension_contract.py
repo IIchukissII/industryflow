@@ -2,7 +2,8 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""The extension contract, through the reference extension (ADR-0008 dec 1/6, ADR-0010 dec 1/3/5/6).
+"""The extension contract, through the reference extension (ADR-0008 dec 1/6, ADR-0010 dec 1/3/5/6): domain
+specifics live in an extension, not in the core (ADR-0001 dec 7).
 
 The reference extension is loaded as the service loads one: named in EXTENSION_MODULES and imported by
 the platform's loader, in a fresh interpreter, so each case meets only the registrations its module

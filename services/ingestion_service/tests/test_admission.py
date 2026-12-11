@@ -91,6 +91,8 @@ def test_a_failed_reading_frees_its_place():
 
 
 def test_the_service_holds_its_derived_share():
+    """Each process holds its share of the one bound (ADR-0052 dec 5), and the retry interval the evaluation
+    chose (ADR-0052 dec 7)."""
     import main
     [mw] = [m for m in main.app.user_middleware if m.cls is admission.Admission]
     assert mw.kwargs["share"] == int(os.environ["INGESTION_IN_FLIGHT_PER_PROCESS"])
@@ -100,6 +102,8 @@ def test_the_service_holds_its_derived_share():
 
 
 def test_a_controlled_bound_in_force_refuses_past_it(tmp_path):
+    """The admission bound is an input written as a file beside the service, which it only reads (ADR-0055 dec 1,
+    5)."""
     path = tmp_path / "admission.json"
     path.write_text(json.dumps({"value": 1, "until": time.time() + 60}))
     release, entered = asyncio.Event(), []
@@ -234,6 +238,7 @@ def test_the_controlled_bound_is_shared_over_the_processes_never_above_the_evalu
 
 
 def test_the_controlled_bound_lapses_at_its_end_and_on_a_file_out_of_form(tmp_path):
+    """Past its end or out of form, the bound returns to the evaluated one (ADR-0054 dec 4, ADR-0055 dec 3)."""
     s, path, c = _share(tmp_path)
     path.write_text(json.dumps({"value": 200, "until": 1100}))
     assert s.current() == 50

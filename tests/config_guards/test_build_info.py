@@ -18,6 +18,11 @@ from _repo import ROOT, find, helm_template, load_yaml
 from industryflow_contracts.build_info import DEFAULT_SERVE_PORT, SERVE_PORT_ENV
 
 COMPOSE = load_yaml("docker-compose.yml")["services"]
+
+# The parts of the system model this check verifies: the images reporting their revision, and Prometheus,
+# which scrapes it.
+PARTS = ("alert-service-detector", "api-gateway", "ingestion-service", "ml-service-api", "spark-aggregations",
+         "spark-streaming", "prometheus")
 REPORT = re.compile(r'^build_info\.report\("([a-z0-9-]+)"\)$', re.M)
 SERVE = re.compile(r'^\s*build_info\.serve\("([a-z0-9-]+)"\)$', re.M)
 SPARK = ROOT / "services/spark_jobs"
@@ -70,6 +75,7 @@ def test_reporters_are_found():
     assert sum(r["call"] is REPORT for r in REPORTERS) >= 3, REPORTERS
     assert {_component(r) for r in REPORTERS if r["call"] is SERVE} == \
         {"spark-streaming", "spark-aggregations", "alert-service-detector"}
+    assert {_component(r) for r in REPORTERS} | {"prometheus"} == set(PARTS), "the parts this check names"
 
 
 def test_every_reporter_reports_its_revision_under_its_service_name():

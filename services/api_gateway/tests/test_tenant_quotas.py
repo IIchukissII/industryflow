@@ -213,6 +213,8 @@ def test_the_tenantless_refusal_counts_reach_the_platform_metrics_per_cap():
     asyncio.run(run())
     assert quota_metrics.REFUSALS.labels(cap="notebook_environments")._value.get() == 7
     assert quota_metrics.REFUSALS.labels(cap="readings_per_second")._value.get() == 0
+    # Per cap, never a tenant: the shared monitoring stack carries no tenant's value (ADR-0016 dec 5).
+    assert quota_metrics.REFUSALS._labelnames == ("cap",)
 
 
 def test_the_sql_proxys_counts_reach_the_platform_metrics():
