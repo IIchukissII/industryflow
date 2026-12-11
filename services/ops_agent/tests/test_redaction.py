@@ -2,7 +2,8 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""Nothing of the named categories reaches a model (ADR-0046 dec 8), and the record keeps counts only."""
+"""Nothing of the named categories reaches a model (ADR-0045 dec 6, ADR-0046 dec 8), and the record keeps counts
+only."""
 
 from redaction import Redactor
 

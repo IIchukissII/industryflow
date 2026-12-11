@@ -5,7 +5,7 @@
 """The buckets of every service's request-latency histogram (``http_request_duration_seconds``, by handler).
 
 A request's time inside the service, from a few milliseconds to a queue of seconds, around the pass
-criteria's ingest p95 (500 ms at the device, ADR-0051 dec 3), so a quantile between two buckets
+criteria's ingest p95 (500 ms at the device, ADR-0051 dec 7), so a quantile between two buckets
 is not a guess across a decade; the device's latency adds the edge and the network to it. The
 instrumentator's default (0.1, 0.5, 1 s) puts every healthy request in its first bucket.
 """

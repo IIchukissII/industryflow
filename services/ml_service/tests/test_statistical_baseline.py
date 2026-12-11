@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
 """
-Unit tests for the aggregate-backed baseline path (ADR-0023 dec 7):
+Unit tests for the aggregate-backed baseline path (ADR-0023 dec 7), read from the materialized per-tenant
+table, the seam between producing and consuming features (ADR-0023 dec 2):
 
 - the ``statistical`` transform reports an unavailable baseline for the engine's neutral value, never
   the raw sensor value, sources the mean from the baseline provider, and refuses a definition naming

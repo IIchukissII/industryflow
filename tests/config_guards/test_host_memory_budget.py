@@ -28,6 +28,14 @@ from _repo import ROOT
 COMPOSE_TEXT = (ROOT / "docker-compose.yml").read_text()
 COMPOSE = yaml.safe_load(COMPOSE_TEXT)["services"]
 NEED = tomllib.loads((ROOT / "deploy" / "host-memory.toml").read_text())
+
+# The parts of the system model this check verifies: every long-running service, the budget's own list.
+PARTS = ("alert-service-detector", "alertmanager", "api-gateway", "cadvisor", "device-crl-refresh", "frontend",
+         "grafana", "ingestion-edge", "ingestion-service", "kafka", "kafka-exporter", "loki", "minio",
+         "ml-service-api", "mlflow", "node-exporter", "notebook-cold-broker", "notebook-hub", "notebook-sql-proxy",
+         "notebook-sso", "notebook-tracking-gateway", "ops-agent", "postgres-exporter", "prometheus", "promtail",
+         "quota-redis", "redis", "redis-exporter", "spark-aggregations", "spark-streaming", "timescaledb",
+         "zookeeper")
 ENV_EXAMPLE = (ROOT / ".env.example").read_text()
 # A host large enough that the whole budget is written.
 LARGE_HOST_MIB = 64 * 1024
@@ -54,6 +62,7 @@ def test_every_long_running_service_takes_its_limits_from_the_budget():
 
 def test_the_budget_names_exactly_the_long_running_services():
     assert set(NEED["services"]) == _long_running()
+    assert set(PARTS) == set(NEED["services"]), "the parts this check names are the budget's services"
 
 
 def test_the_reserve_is_a_dated_measurement():

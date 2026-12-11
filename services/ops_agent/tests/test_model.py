@@ -34,6 +34,8 @@ async def test_claude_is_asked_with_effort_and_the_default_fallback(config):
     assert fake.kwargs["model"] == "claude-opus-5-5" and fake.kwargs["output_config"] == {"effort": "medium"}
     assert fake.kwargs["fallbacks"] == "default" and fake.kwargs["betas"] == ["server-side-fallback-2026-07-01"]
     assert "thinking" not in fake.kwargs and "temperature" not in fake.kwargs
+    # The model only writes from the evidence it is given; it is offered no tool (ADR-0045 dec 4).
+    assert "tools" not in fake.kwargs and "tool_choice" not in fake.kwargs
 
 
 @pytest.mark.asyncio

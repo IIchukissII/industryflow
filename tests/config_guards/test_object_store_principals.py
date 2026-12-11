@@ -24,7 +24,9 @@ import pytest
 from _repo import ALL_ON, ROOT, find, helm_template, load_yaml
 
 # The parts of the system model this check verifies.
-PARTS = ("minio-init",)
+PARTS = ("minio-init", "spark-streaming", "spark-aggregations", "mlflow", "ml-service-api",
+         "notebook-tracking-gateway", "db-backup", "cold-export", "notebook-cold-broker", "tenant-delete",
+         "tenant-usage")
 
 SCRIPT = (ROOT / "infrastructure" / "minio" / "minio-init.sh").read_text()
 COMPOSE = load_yaml("docker-compose.yml")["services"]
@@ -54,6 +56,10 @@ COMPOSE_CONSUMERS = {
     "tenant-delete": ("TENANT_DELETE_COLD", "TENANT_DELETE_COLD_ACCESS_KEY", "TENANT_DELETE_COLD_SECRET_KEY"),
     "tenant-usage": ("TENANT_USAGE_STORE", "TENANT_USAGE_STORE_ACCESS_KEY", "TENANT_USAGE_STORE_SECRET_KEY"),
 }
+
+
+def test_the_parts_named_are_the_script_and_its_consumers():
+    assert set(PARTS) == {"minio-init", *COMPOSE_CONSUMERS}
 
 
 def test_compose_root_key_reaches_only_the_server_and_the_bootstrap():

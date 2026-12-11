@@ -27,6 +27,9 @@ from pathlib import Path
 from _repo import ROOT
 from industryflow_contracts import tenancy, windows
 
+# The parts of the system model this check verifies: every part built with the shared library.
+PARTS = ("libs/industryflow_contracts",)
+
 REPO = ROOT
 SERVICES = REPO / "services"
 SCRIPTS = REPO / "scripts"

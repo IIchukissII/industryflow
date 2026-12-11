@@ -6,7 +6,7 @@
 Cold-store broker — the wire entry point (ADR-0025 dec 5, read side).
 
 A notebook reads long-horizon history from the cold layer through this broker. The kernel holds
-NO durable object-store credential (ADR-0012 dec 2, ADR-0015 dec 7) — only its per-session *cold*
+NO durable object-store credential (ADR-0012 dec 1, ADR-0015 dec 7) — only its per-session *cold*
 capability handle. The broker:
 
   1. authenticates the bearer, resolving it to one tenant (``policy.resolve_cold_outcome``), and

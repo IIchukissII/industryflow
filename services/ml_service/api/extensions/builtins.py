@@ -135,7 +135,7 @@ def _stat_type(transformation) -> str:
 def _check_statistical(transformation) -> None:
     _sensor(transformation)
     _stat_type(transformation)
-    # Which aggregate window is the baseline is domain configuration (ADR-0001), named by the
+    # Which aggregate window is the baseline is domain configuration (ADR-0001 dec 7), named by the
     # definition: one of the windows the shared contract declares, with no default (ADR-0044 dec 2).
     granularity = _params(transformation).get("granularity")
     if not isinstance(granularity, str) or granularity not in windows.WINDOWS:

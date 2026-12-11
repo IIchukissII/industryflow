@@ -41,7 +41,7 @@ CAPS = (READINGS_PER_SECOND, NOTEBOOK_ENVIRONMENTS, SQL_SESSIONS, SQL_STATEMENT_
 STORED_CAPS = {"database": STORED_DATABASE_GIB, "object": STORED_OBJECT_GIB}
 GIB = 1 << 30
 
-# The shipped amounts (ADR-0049 dec 6), sized against the reference node (ADR-0051 dec 3)
+# The shipped amounts (ADR-0049 dec 6), sized against the reference node
 # (one 8 GB, 4-core node: 500 readings/s), so one tenant cannot take the whole node. The readings and the
 # notebook environments take these only where the deployment derives no capacity for them (SHIPPED_SHARE
 # where it does). A tenant's SQL sessions are a tenth of the notebook share of

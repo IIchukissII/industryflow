@@ -2,7 +2,8 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""The capability store's rebuild (ADR-0015 dec 8): denials re-derived from the registry, then the record.
+"""The capability store's rebuild (ADR-0015 dec 8), its class's recovery path (ADR-0032 dec 1): denials re-derived
+from the registry, then the record.
 
 The store is industryflow_contracts.testing's (a real Redis in CI); the registry is a stand-in that
 answers the two statements the rebuild runs, so a pass can see a company reactivated between them.

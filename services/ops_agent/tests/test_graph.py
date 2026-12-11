@@ -72,6 +72,7 @@ async def _run(config, tools=None, writer=None):
 
 @pytest.mark.asyncio
 async def test_evidence_is_gathered_for_the_rule_and_its_services(config):
+    """Deterministic steps gather the evidence; the model only writes from it (ADR-0045 dec 4)."""
     tools, _, _ = await _run(config)
     calls = [(n, a.get("query") or a.get("service")) for n, a in tools.calls]
     assert calls[:4] == [("prometheus_range", "redis_memory_used_bytes"), ("loki_errors", "redis"),
@@ -80,6 +81,7 @@ async def test_evidence_is_gathered_for_the_rule_and_its_services(config):
 
 @pytest.mark.asyncio
 async def test_the_model_sees_only_redacted_evidence(config):
+    """Redacted before it leaves for a model, and each sending recorded by its counts (ADR-0045 dec 6)."""
     _, writer, note = await _run(config)
     prompt = writer.prompts[0]
     assert TENANT not in prompt and "ops@example.com" not in prompt
@@ -206,6 +208,7 @@ async def test_a_note_without_a_model_still_fills_the_columns(config):
 
 @pytest.mark.asyncio
 async def test_every_services_revisions_over_the_window_are_evidence(config):
+    """The revision each service reports (ADR-0016 dec 8) is evidence over the alert's window."""
     tools, writer, note = await _run(config)
     [(_, args)] = [(n, a) for n, a in tools.calls if graph.REVISIONS_METRIC in a.get("query", "")]
     assert args["query"] == graph.revisions_query(int(args["step"].removesuffix("s")))

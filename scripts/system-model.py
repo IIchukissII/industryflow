@@ -19,8 +19,8 @@ the service that builds its image) and the repository files it mounts; a part wi
 from the chart rendered with every plane on (deploy/helm/every-plane.yaml): the templates of its workloads and of
 the ConfigMaps and Secrets they mount, the chart files those load, and the build of each image it runs. A check
 is a test file. A check verifies
-the parts whose code holds it and the parts it names in a module-level ``PARTS`` tuple of the model's keys, each
-with the parts built from the same code.
+the parts whose code holds it and the parts it names in a module-level ``PARTS`` tuple, by the model's keys or by
+a repository path (the parts whose code holds it), each with the parts built from the same code.
 
 gaps: each part whose code cites a decision that no check on that part cites, with the code citing it; then the
 parts whose code the trace cannot read (neither a Compose service nor a chart workload) and the citing files
@@ -45,7 +45,8 @@ EVERY_PLANE = ROOT / "deploy" / "helm" / "every-plane.yaml"
 WORKLOADS = ("Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob")
 FILES = re.compile(r"\.Files\.(?:Get|Glob)\s+\"([^\"]+)\"")
 LINKS = ("calls", "stores", "hands_out", "after")
-CHECK = re.compile(r"(^|/)(test_[^/]*\.py|[^/]*_test\.py|[^/]*\.test\.[jt]sx?)$")
+# A check: a Python or JavaScript test, or a rule unit test promtool runs (``*_test.yml``).
+CHECK = re.compile(r"(^|/)(test_[^/]*\.py|[^/]*_test\.py|[^/]*\.test\.[jt]sx?|[^/]*_test\.ya?ml)$")
 # A citation: ADR-NNNN, optionally followed by its decisions: "dec 2", "dec 2, 5, 7", "dec 1-6", "dec 4/9",
 # "dec 6, dec 8".
 CITE = re.compile(r"ADR-(\d{4})(?:\s+decs?\s+(\d+(?:\s*(?:,|/|-|–|and)\s*(?:decs?\s+)?\d+)*))?")
@@ -209,7 +210,8 @@ def _within(path: str, sources: list[str]) -> bool:
 
 
 def named_parts(text: str) -> set[str]:
-    """The parts a check names: the strings of its module-level ``PARTS`` tuple."""
+    """The parts a check names: the strings of its module-level ``PARTS`` tuple, each a part of the model or a
+    repository path naming the parts whose code holds it."""
     try:
         tree = ast.parse(text)
     except SyntaxError:
@@ -242,9 +244,14 @@ def read_trace(model: dict, compose: dict, files: dict[str, str], chart: dict[st
         holders = {p for p, src in sources.items() if _within(path, src)}
         if CHECK.search(path):
             named = named_parts(text) if path.endswith(".py") else set()
-            if named - set(model["parts"]):
-                unknown[path] = named - set(model["parts"])
-            named &= set(model["parts"])
+            # A name with a "/" is a repository path: the parts whose code holds it.
+            paths = {n for n in named if "/" in n}
+            by_code = {p for n in paths for p, src in sources.items() if _within(n.rstrip("/"), src)}
+            lacking = (named - paths - set(model["parts"])) | {n for n in paths
+                                                              if not any(_within(n.rstrip("/"), s) for s in sources.values())}
+            if lacking:
+                unknown[path] = lacking
+            named = (named & set(model["parts"])) | by_code
             same = {q for q, src in sources.items() for n in named if sources.get(n) == src}
             checks[path] = (holders | named | same, cites)
         elif cites:

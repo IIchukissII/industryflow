@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
 """
-Unit tests for the experiment/run read-path namespace rules (ADR-0019). These cover the pure helpers
+Unit tests for the experiment/run read-path namespace rules (ADR-0019; one tenant dimension over experiments
+and runs, ADR-0013 dec 3). These cover the pure helpers
 that enforce tenant isolation + name stripping, with no live MLflow — mirroring the registered-models
 scoping tests. The MLflow REST round-trips are cluster-bound.
 
