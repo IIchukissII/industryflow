@@ -21,6 +21,7 @@ describe('enterNotebooks', () => {
     expect(sent).toEqual([{ method: 'post', action: TICKET.entry, target: 'if-notebooks', body: { ticket: 't-123' } }]);
     expect(sent[0].action).not.toContain(TICKET.ticket);
     expect(document.querySelector('form')).toBeNull();
+    // The origin entered is kept for the chained sign-out (ADR-0014 dec 7).
     expect(notebookOrigin()).toBe(TICKET.origin);
   });
 

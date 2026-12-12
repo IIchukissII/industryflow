@@ -685,7 +685,7 @@ function ModelDrawer({ row, detail, writable, retrainRecommended, onClose, onSav
           </section>
 
           {/* Data drift — a platform-registry model can be scored against its training baseline on
-              demand (ADR-0021). Heavy compute, so it's never auto-run: the operator asks for it. An
+              demand. Heavy compute, so it's never auto-run: the operator asks for it. An
               uploaded model without a declared baseline honestly reports "unavailable" here rather
               than a fake zero — which is ADR-0030 dec 8's "visibly un-monitorable" in the flesh. */}
           {row.registry === 'platform' && <BaselineBlock baseline={row.baseline} />}

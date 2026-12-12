@@ -7,7 +7,8 @@ import { render, screen, fireEvent, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import Experiments from './Experiments';
 
-// The page reads only the session-scoped browse path and the registry, and shows what they return:
+// The page reads only the session-scoped browse path and the registry (ADR-0019 dec 7: the tracking
+// server's own UI stays internal), and shows what they return:
 // the tenant's experiments newest first, one experiment's runs with the metrics most runs carry, the
 // model a run became, and each failure as itself.
 
@@ -62,6 +63,13 @@ function renderAt(path = '/experiments') {
 }
 
 describe('Experiments', () => {
+  test('reads nothing but the session-scoped browse paths (ADR-0019 dec 7)', async () => {
+    renderAt();
+    await screen.findByText('tuned');
+    expect(calls.length).toBeGreaterThan(0);
+    for (const path of calls) expect(path).toMatch(/^\/api\/(experiments|registered-models)(\/|$)/);
+  });
+
   test('opens the most recently changed experiment and shows its runs', async () => {
     renderAt();
     expect(await screen.findByText('Two experiments are tracked. pump anomaly changed most recently, 2 hours ago. '

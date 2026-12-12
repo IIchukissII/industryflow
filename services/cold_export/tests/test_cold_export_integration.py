@@ -41,6 +41,9 @@ from industryflow_contracts import testing  # noqa: E402
 
 pytestmark = pytest.mark.integration
 
+# The parts of the system model this check verifies: the exporter and the schema it reads and drops.
+PARTS = ("cold-export", "db-migrate")
+
 
 def _admin():
     return dict(
@@ -148,7 +151,8 @@ def _adapters():
 
 def test_only_active_tenants_are_listed(tenant, admin_cur):
     """On the box every run failed: deleted tenants' tombstones name a dropped schema (ADR-0033 dec 8).
-    A suspended tenant, as one with a deletion request is, is not exported either (ADR-0033 dec 3, 4)."""
+    A suspended tenant, as one with a deletion request is, is not exported either (ADR-0033 dec 3, 4).
+    On write, tenants come from the registry (ADR-0025 dec 5), read by the exporter's own role."""
     source, _ = _adapters()
     tomb, suspended = str(uuid.uuid4()), str(uuid.uuid4())
     try:
@@ -165,6 +169,7 @@ def test_only_active_tenants_are_listed(tenant, admin_cur):
 
 
 def test_export_verify_drop_end_to_end(tenant):
+    """Export, verify, then drop, the drop recorded (ADR-0025 dec 3)."""
     cur, cid, schema, day = tenant["cur"], tenant["cid"], tenant["schema"], tenant["day"]
     assert _count_day(cur, schema, day) == 5  # seeded
     source, store = _adapters()
@@ -214,6 +219,7 @@ def test_late_rows_after_drop_become_a_second_part(tenant):
 
 
 def test_insert_between_verify_and_drop_is_not_dropped(tenant):
+    """A day changed after its export is not dropped (ADR-0025 dec 3)."""
     cur, cid, schema, day = tenant["cur"], tenant["cid"], tenant["schema"], tenant["day"]
     source, store = _adapters()
     prefix = company_id_to_prefix(cid)
@@ -243,6 +249,7 @@ def test_insert_between_verify_and_drop_is_not_dropped(tenant):
 
 
 def test_drop_refuses_a_day_that_is_not_the_exported_snapshot(tenant):
+    """The drop proceeds only on the exported day's fingerprint (ADR-0025 dec 3)."""
     schema, day = tenant["schema"], tenant["day"]
     cfg = _export_config()
     if not cfg.db.password:

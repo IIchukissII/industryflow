@@ -15,7 +15,7 @@
 --          This column records the verdict of that comparison so an operator can SEE it on
 --          the model, rather than discovering it when a prediction is quietly wrong.
 --
---          Deliberately NOT an alert. ADR-0027 dec 8: `retrain_recommended` (ADR-0022) means
+--          Deliberately NOT an alert: `retrain_recommended` (ADR-0022) means
 --          sustained drift AND label-derived precision decay — a statistical claim about the
 --          world, which an operator labels true or false. A version mismatch is a mechanical
 --          fact about two containers, with a different remedy (rebuild or re-register — the
@@ -58,7 +58,7 @@ BEGIN
     ', p_schema_name);
 
     -- When the verdict was reached. It EXPIRES: the serving image can be rebuilt underneath a
-    -- model that is sitting unpromoted, which is precisely why ADR-0027 dec 6 re-checks at
+    -- model that is sitting unpromoted, which is precisely why the serving side re-checks at
     -- deployment instead of trusting the verdict taken at registration.
     EXECUTE format('
         ALTER TABLE %I.ml_models
@@ -109,6 +109,6 @@ BEGIN
     RAISE NOTICE '  - Schemas updated: %', migrated_count;
     RAISE NOTICE '  - Columns: ml_models.compatibility_status / _detail / _checked_at';
     RAISE NOTICE '  - Existing models are left NULL (= never evaluated), deliberately:';
-    RAISE NOTICE '    ADR-0027 dec 10 marks them going forward, it does not evict them.';
+    RAISE NOTICE '    they are served and marked going forward, not evicted.';
     RAISE NOTICE '========================================';
 END $$;

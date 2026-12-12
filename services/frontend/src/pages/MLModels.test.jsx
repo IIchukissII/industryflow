@@ -17,6 +17,9 @@ const PLATFORM = {
 };
 
 let promotions;
+let platformModels;
+let requests; // every path the page asked the model service for
+let deployAnswer; // what a status change is answered with
 
 function respond(body, status = 200) {
   return Promise.resolve({ ok: status < 400, status, json: () => Promise.resolve(body) });
@@ -24,8 +27,10 @@ function respond(body, status = 200) {
 
 vi.mock('../services/http', () => ({
   default: (path, init = {}) => {
+    requests.push(path);
+    if (path.endsWith('/deploy') && init.method === 'POST') return deployAnswer;
     if (path === '/api/registered-models') return respond({ total: 1, models: [NOTEBOOK] });
-    if (path === '/api/models') return respond({ total: 1, models: [PLATFORM] });
+    if (path === '/api/models') return respond({ total: platformModels.length, models: platformModels });
     if (path.startsWith('/api/alerts')) return respond([]);
     if (path === '/api/registered-models/vpd-regressor') {
       return respond({ name: 'vpd-regressor', versions: [{ version: '3', current_stage: 'None', status: 'READY' }] });
@@ -43,7 +48,12 @@ vi.mock('../services/http', () => ({
 
 vi.mock('../utils/roles', async (orig) => ({ ...(await orig()), canWrite: () => true }));
 
-beforeEach(() => { promotions = []; });
+beforeEach(() => {
+  promotions = [];
+  platformModels = [PLATFORM];
+  requests = [];
+  deployAnswer = respond({ status: 'success' });
+});
 
 function page() {
   return render(<MemoryRouter><MLModels /></MemoryRouter>);
@@ -90,5 +100,67 @@ describe('models page', () => {
     page();
     const row = (await screen.findByText('bearing-wear')).closest('tr');
     expect(row).toHaveTextContent('v1');
+  });
+
+  test('an uploaded model says it was authored outside the platform (ADR-0030 dec 8)', async () => {
+    platformModels = [{ ...PLATFORM, provenance: 'uploaded' }];
+    page();
+    fireEvent.click(await screen.findByText('bearing-wear'));
+    expect(await screen.findByText('Authored outside the platform')).toBeInTheDocument();
+    expect(screen.getByText('Not monitored for drift')).toBeInTheDocument();
+  });
+
+  test('a model the platform watched being made carries no provenance notice (ADR-0030 dec 8)', async () => {
+    page();
+    fireEvent.click(await screen.findByText('bearing-wear'));
+    await screen.findByText('Not monitored for drift');
+    expect(screen.queryByText('Authored outside the platform')).toBeNull();
+  });
+
+  test.each([
+    ['incompatible', 'Incompatible'],
+    ['patch_drift', 'Version drift'],
+  ])('a %s verdict is marked on the model\'s row (ADR-0027 dec 7)', async (status, label) => {
+    platformModels = [{ ...PLATFORM, compatibility_status: status }];
+    page();
+    const row = (await screen.findByText('bearing-wear')).closest('tr');
+    expect(row).toHaveTextContent(label);
+  });
+
+  test('a compatible model stays quiet on its row and shows parity in its drawer (ADR-0027 dec 7)', async () => {
+    platformModels = [{ ...PLATFORM, compatibility_status: 'compatible' }];
+    page();
+    const row = (await screen.findByText('bearing-wear')).closest('tr');
+    expect(row).not.toHaveTextContent('Parity');
+    expect(row).not.toHaveTextContent('Not evaluated');
+    fireEvent.click(row);
+    expect(await screen.findByText('Environment parity')).toBeInTheDocument();
+  });
+
+  test('an incompatible model is not shown as one to retrain (ADR-0027 dec 8)', async () => {
+    platformModels = [{ ...PLATFORM, compatibility_status: 'incompatible' }];
+    page();
+    const row = (await screen.findByText('bearing-wear')).closest('tr');
+    expect(row).not.toHaveTextContent('Retrain');
+    fireEvent.click(row);
+    expect(await screen.findByText('This environment cannot serve this model')).toBeInTheDocument();
+    expect(screen.queryByText('Retrain recommended')).toBeNull();
+  });
+
+  test('a deploy the load-and-score gate refuses shows its reason (ADR-0030 dec 7)', async () => {
+    deployAnswer = respond({ detail: { message: 'The model did not score in the serving image.' } }, 422);
+    page();
+    fireEvent.click(await screen.findByText('bearing-wear'));
+    fireEvent.change(await screen.findByRole('combobox'), { target: { value: 'production' } });
+    expect(await screen.findByRole('alert')).toHaveTextContent('The model did not score in the serving image.');
+  });
+
+  test('drift is evaluated only when the operator asks', async () => {
+    page();
+    fireEvent.click(await screen.findByText('bearing-wear'));
+    const ask = await screen.findByRole('button', { name: /Check for drift/ });
+    expect(requests.filter((p) => p.startsWith('/api/drift'))).toHaveLength(0);
+    fireEvent.click(ask);
+    await waitFor(() => expect(requests).toContain('/api/drift/evaluate'));
   });
 });

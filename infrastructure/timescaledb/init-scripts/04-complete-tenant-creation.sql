@@ -58,7 +58,7 @@ BEGIN
     PERFORM add_ml_tables_to_schema(v_schema_name);
     PERFORM add_feature_engineering_tables_to_schema(v_schema_name);
     PERFORM add_feature_config_columns_to_ml_models(v_schema_name);
-    -- ADR-0021: the drift reference-profile column (defined in 14-*, resolved at call time).
+    -- ADR-0035 dec 4: the drift baseline column (defined in 14-*, resolved at call time).
     PERFORM add_reference_profile_columns_to_ml_models(v_schema_name);
     -- ADR-0022: the operator-feedback alert_labels table (defined in 15-*, resolved at call
     -- time). Created before the GRANT block below so it inherits the standard role grants.

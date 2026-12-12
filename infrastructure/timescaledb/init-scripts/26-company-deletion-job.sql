@@ -23,9 +23,9 @@ LANGUAGE sql IMMUTABLE
 AS $$ SELECT ARRAY[
     'capability_store',     -- capability handles, session indexes and feature snapshots
     'cold_layer',           -- raw history in the open columnar archive (ADR-0025)
-    'tracking_store',       -- experiments, runs, registered models and their artifacts (ADR-0013)
+    'tracking_store',       -- experiments, runs, registered models and their artifacts
     'notebook_volumes',     -- each user's durable work volume, reclaimed by the hub (ADR-0020 dec 6)
-    'device_certificates',  -- every device certificate of the tenant, revoked (ADR-0007)
+    'device_certificates',  -- every device certificate of the tenant, revoked
     'broker'                -- in-flight readings: aged out by retention, recorded with its end
 ]::TEXT[] $$;
 -- Backups are not a step before the database: every dump taken until the schema is dropped still
@@ -201,7 +201,7 @@ BEGIN
     VALUES (p_company_id, 'database', v_detail)
     ON CONFLICT (company_id, store) DO NOTHING;
     -- The last dump that holds the tenant is taken before now; the cold copy drops objects one
-    -- retention period after the cold layer did (ADR-0032 dec 4).
+    -- retention period after the cold layer did.
     INSERT INTO public.company_deletion_steps (company_id, store, retained_until, detail)
     VALUES (p_company_id, 'backups', now() + p_backup_retention,
             jsonb_build_object('retention', p_backup_retention::text))

@@ -136,7 +136,7 @@
 .mdl-versions td { padding: 8px 10px; font-size: 13px; }
 .mdl-versions th:first-child, .mdl-versions td:first-child { padding-left: 0; }
 
-/* ---- data drift (platform registry, ADR-0021) ----------------------------- */
+/* ---- data drift (platform registry) ---------------------------------------- */
 .mdl-drift-idle { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
 .mdl-drift-idle .mdl-desc { margin: 0; }
 .mdl-drift-idle .btn { min-height: 44px; padding: 10px 16px; font-size: 14px; }
