@@ -142,7 +142,7 @@ services:
   # server on the old one while clients are handed the new CA. Then it publishes the staged CA to
   # db-ca, the clients' default CA mount, so verify-full works with or without TLS_CERT_DIR.
   db-cert-init:
-    image: alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+    image: alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
     container_name: industryflow-db-cert-init
     command:
       - sh
@@ -177,7 +177,7 @@ services:
   # uid 10001; node-exporter reads them. Whichever container mounts a new volume first creates it
   # root-owned, and the jobs run with --no-deps, so the ownership is set here, on every `up`.
   backup-metrics-init:
-    image: alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+    image: alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
     container_name: industryflow-backup-metrics-init
     command: ["sh", "-ec", "chown 10001:10001 /m && chmod 0755 /m"]
     volumes:
@@ -188,7 +188,7 @@ services:
   # The device CA watch's success times (device-crl-refresh, ADR-0007 dec 10), written as the CA dir's
   # owner; a volume of their own, so the watch cannot write the backup jobs' series.
   device-ca-metrics-init:
-    image: alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+    image: alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
     container_name: industryflow-device-ca-metrics-init
     command: ["sh", "-ec", "chown ${DEVICE_CA_UID:-1000}:${DEVICE_CA_GID:-1000} /m && chmod 0755 /m"]
     volumes:
@@ -366,7 +366,7 @@ services:
   # runs as uid 65532; a volume first created as root would refuse it. One-shot, no network, only
   # CAP_CHOWN, and a no-op when the volume is already owned correctly.
   minio-data-owner:
-    image: cgr.dev/chainguard/minio-client:latest-dev@sha256:b66f46e21fbc0802d690cc858da5f4ee091432926a45cbf55ae830ea4c0ecad4
+    image: cgr.dev/chainguard/minio-client:latest-dev@sha256:4352ec200e95989e1b138f92ce7bb86c77c3cd8182192e154203efd8586b8fd0
     container_name: industryflow-minio-data-owner
     user: "0:0"
     network_mode: none
@@ -389,7 +389,7 @@ services:
   # a maintained third-party build of the same server (ADR-0025 dec 10, ADR-0009). Non-root (65532),
   # distroless: no curl, so the healthcheck speaks HTTP over bash's /dev/tcp.
   minio:
-    image: cgr.dev/chainguard/minio:latest@sha256:7cba7a29c46ea160cf4680fec4071732fb46837c2ef403bd322cd8ed8a7c2589
+    image: cgr.dev/chainguard/minio:latest@sha256:8f5871e8b468f4495c6c25abd7823e8b41dd8e74eb3c6befc0447a22bcb24ad5
     depends_on:
       minio-data-owner:
         condition: service_completed_successfully
@@ -422,7 +422,7 @@ services:
   # safe on every `up`; the services that need a bucket or principal gate on it completing.
   minio-init:
     # The -dev variant: the init script needs a shell, grep and mktemp, which the minimal one lacks.
-    image: cgr.dev/chainguard/minio-client:latest-dev@sha256:b66f46e21fbc0802d690cc858da5f4ee091432926a45cbf55ae830ea4c0ecad4
+    image: cgr.dev/chainguard/minio-client:latest-dev@sha256:4352ec200e95989e1b138f92ce7bb86c77c3cd8182192e154203efd8586b8fd0
     container_name: industryflow-minio-init
     depends_on:
       minio:
@@ -1184,7 +1184,7 @@ services:
       NOTEBOOK_CGROUP_PARENT: ${NOTEBOOK_CGROUP_PARENT:?run scripts/host-memory.py}
       # What sets the pool's limits in the host's namespaces before every start (pool.py): a privileged
       # one-shot through the hub's Docker socket, which is already root on the host.
-      NOTEBOOK_POOL_IMAGE: alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+      NOTEBOOK_POOL_IMAGE: alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
       # The shared count of tenant quotas: where it records its refusals (ADR-0049).
       QUOTA_REDIS_URL: redis://quota-redis:6379/0
       # Kernels spawn onto the dedicated kernel network, not the platform network (ADR-0018 dec 4).
@@ -1667,7 +1667,7 @@ services:
 
   # Kafka Exporter - Kafka metrics
   kafka-exporter:
-    image: danielqsj/kafka-exporter:v1.11.0@sha256:54d4296c5b8ce01232f6762e06cbc3eec25887c0b5c5940ccb9e891ac7fc51d8
+    image: danielqsj/kafka-exporter:v1.12.0@sha256:c3e9a1ee6bdaea3f912e59d6faf2acde71264fa6182823bdd4626dd67fbc3451
     container_name: industryflow-kafka-exporter
     command:
       - '--kafka.server=kafka:29092'
@@ -1684,7 +1684,7 @@ services:
 
   # Grafana - Monitoring & Dashboards
   grafana:
-    image: grafana/grafana:13.3.2@sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101
+    image: grafana/grafana:13.4.0@sha256:0dcf4655bb133fe9f477dadc16c89b28d3da234b4598221ea693c391ac0d68b2
     container_name: industryflow-grafana
     ports:
       - "127.0.0.1:${GRAFANA_PORT:-3001}:3000"
