@@ -28,6 +28,7 @@ tests:
             exp_annotations:
               description: "The device-cert-check job log names the device. Renew it (ADR-0007 dec 5) and republish the CRL and register to the industryflow-device-ca Secret; an expired certificate is refused at ingestion."
               summary: "A device certificate is close to expiry"
+              next_step: 'The device-cert-check job log names the device; renew it (`scripts/device-ca.sh issue` with its CSR) and republish the CRL and register to the industryflow-device-ca Secret'
       - eval_time: 14h
         alertname: IndustryFlowDeviceCrlStale
         exp_alerts:
@@ -35,6 +36,7 @@ tests:
             exp_annotations:
               description: "The device-crl-check job log names it. Refresh the CRL in the industryflow-device-ca Secret, or replace the CA certificate (ADR-0007 dec 8, 10). Once either expires, every device is refused at ingestion."
               summary: "Device CRL or CA certificate is close to expiry"
+              next_step: 'The device-crl-check job log names the CRL or certificate: `scripts/device-ca.sh crl` (and `root-crl` for the root CRL), or the root ceremony for a CA certificate; then republish the industryflow-device-ca Secret'
 
   # A recent success keeps it quiet however old the job is; a success that goes stale raises it.
   - interval: 10m
@@ -55,6 +57,7 @@ tests:
             exp_annotations:
               description: "The device-cert-check job log names the device. Renew it (ADR-0007 dec 5) and republish the CRL and register to the industryflow-device-ca Secret; an expired certificate is refused at ingestion."
               summary: "A device certificate is close to expiry"
+              next_step: 'The device-cert-check job log names the device; renew it (`scripts/device-ca.sh issue` with its CSR) and republish the CRL and register to the industryflow-device-ca Secret'
 
   # ADR-0032: the backup is raised two days after its last success, or after two days of never having
   # succeeded; the rehearsal nine days after its last pass.
@@ -77,6 +80,7 @@ tests:
           - exp_labels: {severity: critical, namespace: if, cronjob: if-industryflow-db-backup}
             exp_annotations:
               summary: "No backup has completed recently"
+              next_step: 'The db-backup CronJob''s last Job log names the failing step; start one by hand with `kubectl create job --from=cronjob/<release>-db-backup`'
               description: "The db-backup CronJob has not succeeded recently, or never has; its job log names the failing step (ADR-0032)."
       - eval_time: 380h
         alertname: IndustryFlowRestoreRehearsalStale
@@ -87,4 +91,5 @@ tests:
           - exp_labels: {severity: warning, namespace: if, cronjob: if-industryflow-restore-rehearsal}
             exp_annotations:
               summary: "No restore rehearsal has passed recently"
+              next_step: 'The restore-rehearsal CronJob''s last Job log names the database or object that differed; run it again after fixing the backup'
               description: "The restore-rehearsal CronJob has not passed recently, or never has; its backups count toward no recovery objective until one does. Its job log names the database or object that differed (ADR-0032 dec 6)."

@@ -40,7 +40,7 @@ async def _call(server, name, args):
 async def test_the_tool_set_is_the_monitoring_plane(config):
     async with Client(tools.build_server(config(), _transport([]))) as client:
         names = sorted(t.name for t in (await client.list_tools()).tools)
-    assert names == ["active_alerts", "alert_runbook", "loki_errors", "prometheus_range", "runbook_rows"]
+    assert names == ["active_alerts", "loki_errors", "prometheus_range", "runbook_rows"]
 
 
 @pytest.mark.asyncio
@@ -71,14 +71,6 @@ async def test_runbook_rows_come_from_the_real_runbooks(config):
 
 
 @pytest.mark.asyncio
-async def test_the_alert_table_row_is_found_by_the_exact_name(config):
-    server = tools.build_server(config(), _transport([]))
-    out = await _call(server, "alert_runbook", {"alertname": "IndustryFlowDeadLetteredReadings"})
-    assert out["row"]["follows"] == "ADR-0005 dec 3" and "ADR-0005" in out["row"]["handling"]
-    assert (await _call(server, "alert_runbook", {"alertname": "NoSuchAlert"}))["row"] is None
-
-
-@pytest.mark.asyncio
 async def test_the_agent_reaches_its_tools_over_stdio(config, monkeypatch):
     """The deployed path: the tool server as a subprocess, spoken to over MCP's stdio transport, and
     given no secret (only the endpoint settings pass)."""
@@ -90,8 +82,8 @@ async def test_the_agent_reaches_its_tools_over_stdio(config, monkeypatch):
     mcp_tools = app.McpTools.from_config(config())
     assert "OPS_AGENT_WEBHOOK_SECRET" not in mcp_tools._target.env
     async with mcp_tools:
-        out = await mcp_tools.call("alert_runbook", {"alertname": "IndustryFlowDeadLetteredReadings"})
-    assert out["row"]
+        out = await mcp_tools.call("runbook_rows", {"text": "redis-exporter:9121 redis Scrape target down"})
+    assert out["rows"]
 
 
 @pytest.mark.asyncio

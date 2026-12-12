@@ -33,6 +33,7 @@ tests:
               summary: "No backup has completed recently"
               description: "No databases backup has completed in the last two days. The job's output names the failing step: ADR-0032."
               services: "db-backup, notebook-backup, timescaledb, minio"
+              next_step: 'The backup job''s output names the failing step; run it again: `docker compose --profile backup run --rm db-backup` (or `notebook-backup`)'
       - eval_time: 49h
         alertname: IndustryFlowBackupNeverCompleted
         exp_alerts: []
@@ -55,6 +56,7 @@ tests:
               summary: "No database backup has ever completed"
               description: "No database backup has completed on this deployment. Run db-backup and schedule it: ADR-0032 dec 1."
               services: "db-backup, timescaledb, minio"
+              next_step: '`docker compose --profile backup run --rm db-backup`, then schedule it on the host'
       - eval_time: 25h
         alertname: IndustryFlowBackupStale
         exp_alerts: []
@@ -69,6 +71,7 @@ tests:
               summary: "No restore rehearsal has ever passed"
               description: "No database restore rehearsal has passed on this deployment, so its backups count toward no recovery objective. Run restore-rehearsal and schedule it: ADR-0032 dec 6."
               services: "restore-rehearsal, timescaledb, minio"
+              next_step: '`docker compose --profile backup run --rm restore-rehearsal`, then schedule it on the host'
 
   # A weekly rehearsal keeps it quiet; one that stops passing is raised nine days after its last pass.
   - interval: 1h
@@ -89,6 +92,7 @@ tests:
               summary: "No restore rehearsal has passed recently"
               description: "No databases restore rehearsal has passed in the last nine days; its backups count toward no recovery objective until one does. Its output names the table or object that differed: ADR-0032."
               services: "restore-rehearsal, notebook-rehearsal, timescaledb, minio"
+              next_step: 'The rehearsal''s output names the table or object that differed; fix the backup, then `docker compose --profile backup run --rm restore-rehearsal` (or `notebook-rehearsal`)'
 
   # The device CA watch is graded by what it refuses (ADR-0007 dec 10): a CRL or CA certificate check
   # that stops passing is critical, a device renewal owed is a warning, each 13h after its last pass;
@@ -113,6 +117,7 @@ tests:
               summary: "A device certificate is close to expiry"
               description: "No device-certificate check has passed for 13h; docker logs industryflow-device-crl-refresh names the device. Renew it (ADR-0007); an expired certificate is refused at ingestion."
               services: "device-crl-refresh"
+              next_step: '`docker logs industryflow-device-crl-refresh` names the device; renew it (`scripts/device-ca.sh issue` with its CSR)'
       - eval_time: 14h
         alertname: IndustryFlowDeviceCrlStale
         exp_alerts: []
@@ -141,6 +146,7 @@ tests:
               summary: "Device CRL or CA certificate is close to expiry"
               description: "No device CA check has passed for 13h; docker logs industryflow-device-crl-refresh names the CRL or certificate. Re-sign the CRL or replace the CA certificate (ADR-0007). Once either expires, every device is refused at ingestion."
               services: "device-crl-refresh, ingestion-edge"
+              next_step: '`docker logs industryflow-device-crl-refresh` names the CRL or certificate: `scripts/device-ca.sh crl` (and `root-crl` for the root CRL), or the root ceremony for a CA certificate'
       - eval_time: 14h
         alertname: IndustryFlowDeviceCertExpiring
         exp_alerts: []
@@ -162,6 +168,7 @@ tests:
               summary: "Device CRL or CA certificate is close to expiry"
               description: "No device CA check has ever passed on this deployment; docker logs industryflow-device-crl-refresh names the CRL or certificate, or says the device CA is not initialized (ADR-0007)."
               services: "device-crl-refresh, ingestion-edge"
+              next_step: '`docker logs industryflow-device-crl-refresh` names the CRL or certificate: `scripts/device-ca.sh crl` (and `root-crl` for the root CRL), or the root ceremony for a CA certificate'
       - eval_time: 14h
         alertname: IndustryFlowDeviceCertExpiring
         exp_alerts:
@@ -170,3 +177,4 @@ tests:
               summary: "A device certificate is close to expiry"
               description: "No device-certificate check has ever passed on this deployment; docker logs industryflow-device-crl-refresh names the device or the register error (ADR-0007)."
               services: "device-crl-refresh"
+              next_step: '`docker logs industryflow-device-crl-refresh` names the device; renew it (`scripts/device-ca.sh issue` with its CSR)'

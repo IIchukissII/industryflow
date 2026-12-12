@@ -5,7 +5,7 @@
 """The infrastructure agent's tools, served over MCP (ADR-0045 dec 2).
 
 Read-only, and over the operator's monitoring plane only (ADR-0046 dec 2, 7): the metrics store, the
-log store, the alert router and the runbooks. Any MCP client can use them; the agent launches this
+log store, the alert router and the agent's symptom rows. Any MCP client can use them; the agent launches this
 module over stdio. Results are capped, because they are evidence for one note, not an export.
 """
 
@@ -53,7 +53,6 @@ def _reported(fn: Callable[..., Awaitable[dict[str, Any]]]) -> Callable[..., Awa
 def build_server(config: Config, transport: httpx.AsyncBaseTransport | None = None) -> MCPServer:
     server = MCPServer("industryflow-ops")
     rows = runbooks.load(config.runbook_file) if config.runbook_file.is_file() else []
-    alert_rows = runbooks.load_alerts(config.runbook_file) if config.runbook_file.is_file() else {}
 
     def client() -> httpx.AsyncClient:
         return httpx.AsyncClient(timeout=15.0, transport=transport)
@@ -100,15 +99,8 @@ def build_server(config: Config, transport: httpx.AsyncBaseTransport | None = No
 
     @server.tool()
     @_reported
-    async def alert_runbook(alertname: str) -> dict[str, Any]:
-        """The alert table's row for one alert, by its exact name: when it fires and how to handle it."""
-        row = alert_rows.get(alertname)
-        return {"row": vars(row) if row else None}
-
-    @server.tool()
-    @_reported
     async def runbook_rows(text: str, limit: int = 3) -> dict[str, Any]:
-        """The runbook rows (symptom, cause, fix) that best match a description of the problem."""
+        """The symptom rows (symptom, cause, fix) that best match a description of the problem."""
         return {"rows": [vars(row) for row in runbooks.match(rows, text, limit)]}
 
     return server
