@@ -23,7 +23,7 @@ PARTS = ("db-migrate",)
 
 psycopg2 = pytest.importorskip("psycopg2")
 from psycopg2 import errors  # noqa: E402
-from industryflow_contracts import testing  # noqa: E402
+from industryflow_contracts import tenancy, testing  # noqa: E402
 
 
 def _unavailable(reason):
@@ -62,11 +62,10 @@ def cur():
 def schema(cur):
     cur.execute("SELECT company_id FROM public.provision_company(%s, TRUE)", (f"schema-{uuid.uuid4().hex[:8]}",))
     company_id = cur.fetchone()[0]
-    suffix = str(company_id).replace("-", "_")
-    yield f"tenant_{suffix}"
-    cur.execute(testing.drop_tenant_schema_sql(f"tenant_{suffix}"))
-    cur.execute(f'DROP ROLE IF EXISTS "tenant_sqlproxy_{suffix}"')
-    cur.execute(f'DROP ROLE IF EXISTS "tenant_reader_{suffix}"')
+    yield tenancy.schema_name(company_id)
+    cur.execute(testing.drop_tenant_schema_sql(tenancy.schema_name(company_id)))
+    cur.execute(f'DROP ROLE IF EXISTS "{tenancy.sql_login_name(company_id)}"')
+    cur.execute(f'DROP ROLE IF EXISTS "{tenancy.reader_role_name(company_id)}"')
     cur.execute("DELETE FROM public.companies WHERE company_id = %s", (str(company_id),))
 
 

@@ -447,9 +447,10 @@ def test_the_upload_plane_and_its_staging_are_served_by_sub_path_on_this_origin(
 
 
 def test_a_registration_with_its_drift_sample_fits_through_the_edge():
-    """ADR-0035 dec 8: a registration carries its sample in the body, up to the one bound the service
-    reads (MAX_SAMPLE_BYTES); the edge's body limit for the models path is that bound, so the edge
-    neither refuses an accepted sample nor admits more than the service reads."""
+    """ADR-0035 dec 8: a sample is bounded, and what the platform reads to obtain one is bounded in
+    size. A registration carries its sample in the body; the service's size bound (MAX_SAMPLE_BYTES)
+    is the edge's body limit for the models path, so the edge neither refuses a sample the service
+    reads nor passes one larger."""
     profile = (ROOT / "services" / "ml_service" / "api" / "drift" / "reference_profile.py").read_text()
     bound = re.search(r"^MAX_SAMPLE_BYTES = (\d+) \* 1024 \* 1024$", profile, re.M)
     assert bound, "MAX_SAMPLE_BYTES is written in MiB"

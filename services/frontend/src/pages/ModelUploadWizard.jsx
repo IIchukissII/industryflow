@@ -74,7 +74,7 @@ function ModelUploadWizard({ onClose, onRegistered }) {
   const [failure, setFailure] = useState(null); // { stage, msg, refusal }
   const [result, setResult] = useState(null); // registered model
   const fileInput = useRef(null);
-  const cap = useRef(null); // the handle — in memory only, never persisted (ADR-0030 dec 3)
+  const cap = useRef(null); // the handle — in memory only, never persisted
 
   // Esc closes the wizard, except while an upload is running.
   useEffect(() => {

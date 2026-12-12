@@ -125,7 +125,7 @@ server {
     # score-semantics vocabulary and servable flavors from here rather than keeping its own copy,
     # which would drift the first time an operator installed an adapter.
     location /api/ml/                { proxy_pass http://$ml_service; }
-    # On-demand model-drift evaluation (ADR-0021): windowed evidently compute can run tens of
+    # On-demand model-drift evaluation: windowed evidently compute can run tens of
     # seconds, so give it a longer read timeout than the default 60s and keep it same-origin.
     location /api/drift {
         proxy_pass http://$ml_service;

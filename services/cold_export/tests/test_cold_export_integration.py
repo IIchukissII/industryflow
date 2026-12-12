@@ -152,7 +152,7 @@ def _adapters():
 def test_only_active_tenants_are_listed(tenant, admin_cur):
     """On the box every run failed: deleted tenants' tombstones name a dropped schema (ADR-0033 dec 8).
     A suspended tenant, as one with a deletion request is, is not exported either (ADR-0033 dec 3, 4).
-    The exporter's role reads the tenants from the registry (ADR-0025 dec 5)."""
+    On write, tenants come from the registry (ADR-0025 dec 5), read by the exporter's own role."""
     source, _ = _adapters()
     tomb, suspended = str(uuid.uuid4()), str(uuid.uuid4())
     try:

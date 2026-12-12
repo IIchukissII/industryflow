@@ -155,7 +155,7 @@ describe('models page', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('The model did not score in the serving image.');
   });
 
-  test('drift is evaluated only when the operator asks (ADR-0021)', async () => {
+  test('drift is evaluated only when the operator asks', async () => {
     page();
     fireEvent.click(await screen.findByText('bearing-wear'));
     const ask = await screen.findByRole('button', { name: /Check for drift/ });
