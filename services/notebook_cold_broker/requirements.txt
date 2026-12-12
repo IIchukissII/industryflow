@@ -5,10 +5,10 @@
 # Cold-store broker runtime (ADR-0025 dec 5, read side): a FastAPI app that resolves a cold
 # capability against the shared store and mints read-only, tenant-prefix-scoped pre-signed GET
 # URLs with boto3. Read-only cousin of the tracking gateway; no httpx (no upstream proxy).
-fastapi==0.165.0
+fastapi==0.166.0
 # fastapi's telemetry calls opentelemetry's get_logger with the 1.45 signature; 1.46 changed it and
 # every request 500s. Bump with fastapi.
-opentelemetry-api==1.45.3
-uvicorn==0.55.0
+opentelemetry-api==1.46.1
+uvicorn==0.56.0
 redis==8.2.0
-boto3==1.44.17
+boto3==1.44.21
