@@ -74,7 +74,7 @@ function ModelUploadWizard({ onClose, onRegistered }) {
   const [failure, setFailure] = useState(null); // { stage, msg, refusal }
   const [result, setResult] = useState(null); // registered model
   const fileInput = useRef(null);
-  const cap = useRef(null); // the handle — in memory only, never persisted (ADR-0030 dec 10)
+  const cap = useRef(null); // the handle — in memory only, never persisted (ADR-0030 dec 3)
 
   // Esc closes the wizard, except while an upload is running.
   useEffect(() => {
@@ -203,7 +203,7 @@ function ModelUploadWizard({ onClose, onRegistered }) {
       mark('stage', 'ok');
 
       // 3. Transfer — bytes go straight to the store under the pre-signed URL; no session credential
-      // rides along (credentials omitted), the URL carries its own authorisation (ADR-0019 dec 6).
+      // rides along (credentials omitted), the URL carries its own authorisation (ADR-0030 dec 10).
       mark('transfer', 'run');
       for (const f of files) {
         const url = staged.urls[memberName(f)];

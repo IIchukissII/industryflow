@@ -23,7 +23,7 @@ PARTS = ("db-migrate", "api-gateway")
 
 psycopg2 = pytest.importorskip("psycopg2")
 from psycopg2 import errors  # noqa: E402
-from industryflow_contracts import testing  # noqa: E402
+from industryflow_contracts import tenancy, testing  # noqa: E402
 
 
 def _connect():
@@ -89,7 +89,8 @@ def test_provision_creates_the_row_and_the_tenant_schema(db):
     company_id, company_name, is_active, _created = _provision(db, name)
     assert company_name == name.strip() and is_active is True
 
-    schema = "tenant_" + str(company_id).replace("-", "_")
+    # The registry holds the one canonical mapping the platform's code uses (ADR-0003 dec 5).
+    schema = tenancy.schema_name(company_id)
     cur.execute("SELECT schema_name FROM public.companies WHERE company_id = %s", (str(company_id),))
     assert cur.fetchone()[0] == schema
     cur.execute(

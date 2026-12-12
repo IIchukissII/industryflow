@@ -397,3 +397,60 @@ def test_the_platform_policy_frames_the_notebook_origin_only():
     assert "form-action 'self'${EDGE_NOTEBOOK_SOURCES};" in csp
     assert "connect-src 'self'${EDGE_NOTEBOOK_SOURCES};" in csp
     assert "/jupyter/" not in TEMPLATE
+
+
+def _location(prefix: str) -> list[str]:
+    """The directives of the location block whose line names ``prefix``."""
+    _, blocks = _locations()
+    found = [d for line, d in blocks if line.split()[1:2] == [prefix] or line.split()[1:3] == ["=", prefix]]
+    assert len(found) == 1, f"one location {prefix} in the edge, found {len(found)}"
+    return [f"{x.strip()};" for d in found[0] for x in d.split(";") if x.strip()]
+
+
+def _app_paths() -> set[str]:
+    """Each absolute path literal the app's source sends a request to (tests left out)."""
+    paths = set()
+    for f in (FRONTEND / "src").rglob("*.js*"):
+        if ".test." in f.name:
+            continue
+        paths |= set(re.findall(r"""['"`](/(?:api|auth|users|ws)/[^'"`$?]*)""", f.read_text()))
+    return paths
+
+
+def test_every_path_the_app_calls_is_served_at_its_own_origin():
+    """ADR-0047 dec 1: every API the app calls is on the app's origin, so each path it sends to is a
+    location this edge proxies, never one the SPA fallback would answer with index.html."""
+    _, blocks = _locations()
+    words = [(line.split(), d) for line, d in blocks if any("proxy_pass" in x for x in d)]
+    prefixes = [w[2] if w[1] == "=" else w[1] for w, _ in words]
+    paths = _app_paths()
+    assert paths, "the app's API paths were found"
+    unserved = sorted(p for p in paths if not any(p.startswith(x) for x in prefixes))
+    assert not unserved, f"paths the app calls that this edge does not proxy: {unserved}"
+
+
+def test_the_upload_plane_and_its_staging_are_served_by_sub_path_on_this_origin():
+    """ADR-0030 dec 10: the upload plane reaches the tracking gateway through this edge, and the
+    pre-signed write goes from the client straight to the store, not through the mediator (ADR-0019
+    dec 6), under a location scoped to the staging area outside every tenant namespace."""
+    gateway = (ROOT / "services" / "notebook_tracking_gateway" / "gateway.py").read_text()
+    plane = re.search(r'^_UPLOAD_PREFIX = "([^"]+)"', gateway, re.M).group(1)
+    assert "proxy_pass http://$tracking_gateway;" in _location(plane + "/")
+
+    staging = (ROOT / "services" / "notebook_tracking_gateway" / "staging.py").read_text()
+    root = re.search(r'^STAGING_ROOT = "([^"]+)"', staging, re.M).group(1)
+    store = _location(f"/mlflow/{root}")
+    assert "proxy_pass $artifact_store;" in store
+    _, blocks = _locations()
+    to_store = [line for line, d in blocks if any("proxy_pass $artifact_store;" in x for x in d)]
+    assert to_store == [f"location /mlflow/{root} {{"], f"only the staging area reaches the store: {to_store}"
+
+
+def test_a_registration_with_its_drift_sample_fits_through_the_edge():
+    """ADR-0035 dec 8: a registration carries its sample in the body, up to the one bound the service
+    reads (MAX_SAMPLE_BYTES); the edge's body limit for the models path is that bound, so the edge
+    neither refuses an accepted sample nor admits more than the service reads."""
+    profile = (ROOT / "services" / "ml_service" / "api" / "drift" / "reference_profile.py").read_text()
+    bound = re.search(r"^MAX_SAMPLE_BYTES = (\d+) \* 1024 \* 1024$", profile, re.M)
+    assert bound, "MAX_SAMPLE_BYTES is written in MiB"
+    assert f"client_max_body_size {bound.group(1)}m;" in _location("/api/models")

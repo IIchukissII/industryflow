@@ -113,7 +113,7 @@ server {
 
     # ML service owns the model-registry, experiment and feature-config API surfaces; they live on
     # the ML service, not the gateway. These more-specific prefixes win over the generic /api/
-    # below, keeping the app same-origin (ADR-0004 / ADR-0009). The tracking gateway serves the
+    # below, keeping the app same-origin (ADR-0047 dec 1). The tracking gateway serves the
     # *kernel's* MLflow traffic (ADR-0019); these are the browser's tenant-scoped read-paths.
     # A registration carries its drift sample in the body: up to the row bound of ADR-0035 dec 8, the
     # same size the service reads from a run (MAX_SAMPLE_BYTES, drift/reference_profile.py).
@@ -133,7 +133,7 @@ server {
     }
 
     # Reverse-proxy the rest of the API to the gateway so the app is same-origin: cookies
-    # are first-party and no CORS is needed (ADR-0004 / ADR-0009).
+    # are first-party and no CORS is needed (ADR-0047 dec 1).
     location /api/         { proxy_pass http://$api_gateway; }
     location /auth/        { proxy_pass http://$api_gateway; }
     location = /auth/login     { limit_req zone=edge_sign_in burst=20 nodelay; limit_req_status 429; proxy_pass http://$api_gateway; }
@@ -160,7 +160,7 @@ server {
 
     # Upload plane (ADR-0030 dec 10): the tracking gateway's stage/commit reachable at the edge, so
     # the browser decision 3 named can drive an upload — not only an in-cluster kernel. Same-origin,
-    # so the upload capability rides a first-party request and no CORS is needed (ADR-0004 / ADR-0009).
+    # so the upload capability rides a first-party request and no CORS is needed (ADR-0047 dec 1).
     location /api/2.0/industryflow-upload/ {
         proxy_pass http://$tracking_gateway;
         proxy_set_header Host $host;

@@ -4,7 +4,7 @@
 
 -- migration-kind: definition
 
--- Model Drift Reference-Profile Migration (ADR-0021)
+-- Model Drift Reference-Profile Migration (ADR-0035 dec 4)
 -- Version: 1.0
 -- Date: July 4, 2026
 -- Purpose: Extend ml_models with a reference_profile JSONB column — the per-model,
@@ -34,7 +34,7 @@ END;
 $$;
 
 COMMENT ON FUNCTION add_reference_profile_columns_to_ml_models IS
-    'Extends ml_models with the reference_profile JSONB drift baseline (ADR-0021)';
+    'Extends ml_models with the reference_profile JSONB drift baseline (ADR-0035 dec 4)';
 
 -- =============================================================================
 -- APPLY TO ALL EXISTING TENANT SCHEMAS

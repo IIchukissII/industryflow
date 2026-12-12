@@ -36,7 +36,7 @@ BEGIN
     --   'kernel'   — authored in the platform's own environment and logged through it. Its
     --                requirements were RECORDED by something that watched the training happen.
     --   'uploaded' — authored somewhere the platform never saw. Its requirements are ASSERTED,
-    --                and it is held to a different gate (ADR-0030 dec 4-7).
+    --                and it is held to a different gate.
     -- CHECK, not an enum type, mirroring migration 18: a new origin is then a migration rather
     -- than a type rewrite.
     --

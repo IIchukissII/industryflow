@@ -107,6 +107,7 @@ def test_an_unknown_switch_or_a_value_of_another_type_is_refused(actor, key, val
     (ROLE, "INSERT INTO public.platform_config_changes (key, new_value, changed_by) "
            "VALUES ('x', 'true', gen_random_uuid())"),
     (ROLE, "DELETE FROM public.platform_config_changes"),
+    # The service the switch relieves only reads it: an operator flips it (ADR-0024 dec 6).
     ("ml_service_user", "UPDATE public.platform_config SET value = 'false'::jsonb"),
     ("ml_service_user", "SELECT * FROM public.set_platform_switch('stateful_features_enabled', 'false', gen_random_uuid())"),
 ])

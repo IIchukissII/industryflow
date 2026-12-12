@@ -7,8 +7,9 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import ModelUploadWizard from './ModelUploadWizard';
 
 // The registration the wizard sends must carry what ml_service needs to score the model: its
-// author's description and the feature config that computes its inputs. Without the config the
-// model registers but can never be scored.
+// author's description, its declared output (ADR-0030 dec 5, ADR-0028 dec 2: never inferred) and
+// the feature config that computes its inputs. Without the config the model registers but can never
+// be scored. A sample is accepted on this path too (ADR-0035 dec 6).
 
 const CAPS = { detectors: [{ name: 'proba', semantics: 'anomaly_probability' }] };
 const CONFIG = {
@@ -19,6 +20,7 @@ const CONFIG = {
 
 let featureConfigs;
 let registrations;
+let refusal; // a registration the serving side refuses: { status, body }
 
 function respond(body, status = 200) {
   return Promise.resolve({ ok: status < 400, status, json: () => Promise.resolve(body) });
@@ -32,6 +34,7 @@ vi.mock('../services/http', () => ({
     if (path === '/api/models/upload-capability') return respond({ capability: 'cap-token' }, 201);
     if (path === '/api/models' && init.method === 'POST') {
       registrations.push(JSON.parse(init.body));
+      if (refusal) return respond(refusal.body, refusal.status);
       return respond({ status: 'success', model_id: 'm1', model_name: 'm' }, 201);
     }
     return respond({}, 404);
@@ -41,6 +44,7 @@ vi.mock('../services/http', () => ({
 beforeEach(() => {
   featureConfigs = [CONFIG];
   registrations = [];
+  refusal = null;
   // The gateway and the store: same-origin, as the wizard requires.
   vi.stubGlobal('fetch', vi.fn((url) => {
     if (url.endsWith('/stage')) return respond({ upload_id: 'u1', urls: { MLmodel: '/store/MLmodel' } });
@@ -149,5 +153,65 @@ describe('model upload wizard transport failure', () => {
     expect(steps.filter((li) => li.classList.contains('run'))).toHaveLength(0);
     expect(steps.findIndex((li) => li.classList.contains('fail')))
       .toBe(['mint', 'stage', 'transfer', 'admit', 'register'].indexOf(stage));
+  });
+});
+
+describe('model upload wizard admission (ADR-0030)', () => {
+  // Every request the wizard sends past the platform session: the gateway's and the store's.
+  function gatewayAndStore({ storeUrl = '/store/MLmodel', commit = () => respond({ artifact_uri: 's3://models/u1' }) } = {}) {
+    const sent = [];
+    vi.stubGlobal('fetch', vi.fn((url, init = {}) => {
+      sent.push({ url, init });
+      if (url.endsWith('/stage')) return respond({ upload_id: 'u1', urls: { MLmodel: storeUrl } });
+      if (url.endsWith('/commit')) return commit();
+      return respond({});
+    }));
+    return sent;
+  }
+
+  test('the gateway is reached with the minted upload capability only (dec 3)', async () => {
+    const sent = gatewayAndStore();
+    await declare();
+    await register();
+    const gateway = sent.filter(({ url }) => url.startsWith('/api/2.0/industryflow-upload/'));
+    expect(gateway.map(({ url }) => url)).toEqual(['/api/2.0/industryflow-upload/stage', '/api/2.0/industryflow-upload/commit']);
+    for (const { init } of gateway) expect(init.headers.Authorization).toBe('Bearer cap-token');
+  });
+
+  test('bytes go to the store at this origin, under the signed address alone (dec 10)', async () => {
+    const sent = gatewayAndStore();
+    await declare();
+    await register();
+    const put = sent.find(({ init }) => init.method === 'PUT');
+    expect(put.url).toBe('/store/MLmodel');
+    expect(put.init.credentials).toBe('omit');
+    expect(put.init.headers).toBeUndefined();
+  });
+
+  test('a store address on another origin stops the upload before any byte moves (dec 10)', async () => {
+    const sent = gatewayAndStore({ storeUrl: 'https://store.elsewhere.example/MLmodel' });
+    await declare();
+    fireEvent.click(screen.getByRole('button', { name: /Upload & register/ }));
+    expect(await screen.findByText(/not reachable at this origin/)).toBeInTheDocument();
+    expect(sent.some(({ init }) => init.method === 'PUT')).toBe(false);
+    expect(registrations).toHaveLength(0);
+  });
+
+  test('a refused admission shows the gateway\'s reason and registers nothing (dec 4, ADR-0027 dec 2)', async () => {
+    gatewayAndStore({ commit: () => respond({ detail: 'The artifact carries executable object code.' }, 422) });
+    await declare();
+    fireEvent.click(screen.getByRole('button', { name: /Upload & register/ }));
+    expect(await screen.findByText('The platform refused this model')).toBeInTheDocument();
+    expect(screen.getByText('The artifact carries executable object code.')).toBeInTheDocument();
+    expect(registrations).toHaveLength(0);
+  });
+
+  test('a refused registration shows the serving side\'s reason (dec 5, 6)', async () => {
+    gatewayAndStore();
+    refusal = { status: 422, body: { detail: { message: 'No detector implements this semantics for the flavor.' } } };
+    await declare();
+    await register();
+    expect(await screen.findByText('The platform refused this model')).toBeInTheDocument();
+    expect(screen.getByText('No detector implements this semantics for the flavor.')).toBeInTheDocument();
   });
 });
