@@ -36,11 +36,13 @@ REVISIONS_METRIC = "industryflow_build_info"
 def revisions_query(step_seconds: int) -> str:
     """Every point covers its whole step, so a revision that ran for less than one step still shows."""
     return f"max by (component, revision) (last_over_time({REVISIONS_METRIC}[{step_seconds}s]))"
+NEXT_STEP_SOURCE = "alert rule's next step (reference)"
 REVISION_CHARS = 12  # a full commit id reads as credential-shaped to the redactor; 12 still names it
 
 SYSTEM = """You write incident notes for the operators of an industrial data platform.
 You are given one platform alert, the items the agent OBSERVED about it (metrics, the revisions the
-services ran, logs, the alert router), and RUNBOOK REFERENCE items (known problems and their fixes from the platform's runbooks).
+services ran, logs, the alert router), and RUNBOOK REFERENCE items (the next step the alert's rule gives,
+and known problems of the platform with their fixes).
 Write a short note with exactly these sections:
 
 What happened: one or two sentences, from the alert and the observed items.
@@ -48,8 +50,8 @@ Impact: what is affected, as far as the observed items show.
 Likely cause: cite at least one observed item, like [E2]. If no observed item points to a cause,
 write "Unknown from the evidence" and say what would tell. A reference item is never a cause or a
 sign by itself: it describes what can happen, not what happened.
-Next step: a reference fix only when the observed items match its symptom, citing it; otherwise the
-first thing to check.
+Next step: the alert rule's next step, citing it; a known problem's fix only when the observed items
+match its symptom, citing it; with neither, the first thing to check.
 
 The alert's own summary and description are observed: if they say nothing is failing, say so.
 A service whose revision CHANGED shortly before the alert started was deployed then. A deploy
@@ -233,7 +235,6 @@ def build(config: Config, tools: Tools, writer: NoteWriter, publisher: Publisher
         requests.append((REVISIONS_SOURCE, "prometheus_range",
                          {"query": revisions_query(step), **window, "step": f"{step}s"}))
         requests.append(("alert router", "active_alerts", {}))
-        requests.append(("alert runbook", "alert_runbook", {"alertname": alert.get("labels", {}).get("alertname", "")}))
         requests.append(("runbooks", "runbook_rows", {"text": match_text(alert)}))
         raw = []
         for source, tool, args in requests:
@@ -268,20 +269,15 @@ def build(config: Config, tools: Tools, writer: NoteWriter, publisher: Publisher
                 others = sorted({a["alertname"] for a in result.get("alerts", [])
                                  if a.get("alertname") and a["alertname"] != name})
                 items.append((source, "other active alerts: " + (", ".join(others) if others else "none")))
-            elif entry["tool"] == "alert_runbook":
-                row = result.get("row")
-                if row:
-                    items.append((f"runbook alert table, row following {row['follows']} (reference)", _flat(
-                        f"fires when: {row['fires_when']}; handling: {row['handling']}")))
-                else:
-                    items.append(("runbook alert table (reference)",
-                                  "the runbooks have no entry for this alert name"))
             elif entry["tool"] == "runbook_rows":
                 for row in result.get("rows", []):
-                    items.append((f"runbook row following {row['follows']} (reference)", _flat(
+                    items.append(("runbook row (reference)", _flat(
                         f"symptom: {row['symptom']}; cause: {row['cause']}; fix: {row['fix']}")))
                 if not result.get("rows"):
                     items.append((source, "no matching runbook row"))
+        # The rule holds its alert's next step, and the alert router passes it along (ADR-0046 dec 9).
+        next_step = str(alert.get("annotations", {}).get("next_step", "")).strip()
+        items.append((NEXT_STEP_SOURCE, _flat(next_step) if next_step else "the alert carries no next step"))
         evidence = [{"id": f"E{n}", "source": _flat(s), "text": _flat(t)} for n, (s, t) in enumerate(items, 1)]
         return {"evidence": evidence}
 

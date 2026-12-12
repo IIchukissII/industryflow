@@ -2,294 +2,80 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-# The runbook rows the infrastructure agent reads (ADR-0046 dec 9): an alert row for every platform rule,
-# read by the alert's exact name, and symptom rows matched by shared words. `follows` cites the decision the
-# row follows.
-
-[[alert]]
-name = "IndustryFlowTargetDown"
-fires_when = "A scrape target is down for 5m"
-handling = "`docker compose ps`; the service's logs"
-follows = "ADR-0016 dec 1"
-
-[[alert]]
-name = "IndustryFlowPostgresDown"
-fires_when = "`postgres-exporter` cannot reach TimescaleDB for 5m"
-handling = "`docker compose logs timescaledb`"
-follows = "ADR-0016 dec 2"
-
-[[alert]]
-name = "IndustryFlowRedisDown"
-fires_when = "`redis-exporter` cannot reach Redis for 5m"
-handling = "`docker compose logs redis`"
-follows = "ADR-0016 dec 2"
-
-[[alert]]
-name = "IndustryFlowRedisMemoryHigh"
-fires_when = "Redis above 80% of its `maxmemory` for 10m; it never evicts, so at the limit mints, sign-ins and cache writes fail"
-handling = "`redis-cli info memory`; `redis-cli --bigkeys`; the capability-use stream's backlog (`capability_audit_backlog`)"
-follows = "ADR-0016 dec 1"
-
-[[alert]]
-name = "IndustryFlowCapabilityStoreRebuilt"
-fires_when = "The API gateway rebuilt the capability store in the last 15m: every suspension re-derived, every user signed out"
-handling = "Expected after a fresh install or the release that adds the record; otherwise the store was lost: `docker compose logs redis`, then rebuild paths (ADR-0032 dec 1)"
-follows = "ADR-0032 dec 1"
-
-[[alert]]
-name = "IndustryFlowKafkaConsumerLag"
-fires_when = "A consumer group lags more than 1000 for 10m"
-handling = "The consumer's logs"
-follows = "ADR-0016 dec 1"
-
-[[alert]]
-name = "IndustryFlowDeadLetteredReadings"
-fires_when = "A letter reached a `*.dlq` topic in the last 15m"
-handling = "Dead-letter handling (ADR-0005)"
-follows = "ADR-0005 dec 3"
-
-[[alert]]
-name = "IndustryFlowTenantStatusStalled"
-fires_when = "A `tenant-status` partition that carried statuses within the hour has carried none for 5m; ingestion has forgotten every suspension (ADR-0033 dec 3)"
-handling = "`docker compose logs alert-service-detector` (`tenant-status publish failed`); `docker compose ps kafka`; stream processing (ADR-0033 dec 3)"
-follows = "ADR-0033 dec 3"
-
-[[alert]]
-name = "IndustryFlowCapabilityAuditBacklog"
-fires_when = "More than 1000 capability-use events wait to be recorded for 15m"
-handling = "The API gateway's logs (`capability audit writer`); capability-use record (ADR-0042 dec 1-3, 5)"
-follows = "ADR-0042 dec 7"
-
-[[alert]]
-name = "IndustryFlowBackupStale"
-fires_when = "No `databases` or `notebooks` backup has completed for two days (Compose)"
-handling = "Backup and disaster recovery (ADR-0032 dec 1); the job's output"
-follows = "ADR-0032 dec 2"
-
-[[alert]]
-name = "IndustryFlowBackupNeverCompleted"
-fires_when = "No database backup has ever completed, for a day (Compose)"
-handling = "Run and schedule `db-backup`: running backups (ADR-0032 dec 1)"
-follows = "ADR-0032 dec 2"
-
-[[alert]]
-name = "IndustryFlowRestoreRehearsalStale"
-fires_when = "No restore rehearsal has passed for nine days (Compose)"
-handling = "Restore rehearsal (ADR-0032 dec 6); its output names the table or object that differed"
-follows = "ADR-0032 dec 6"
-
-[[alert]]
-name = "IndustryFlowRestoreRehearsalNeverPassed"
-fires_when = "No database restore rehearsal has ever passed, for a week (Compose)"
-handling = "Run and schedule `restore-rehearsal`: restore rehearsal (ADR-0032 dec 6)"
-follows = "ADR-0032 dec 6"
-
-[[alert]]
-name = "IndustryFlowDeviceCrlStale"
-fires_when = "No device CA `check` (CRLs and CA certificates) has passed for 13h, or none ever has; once one expires every device is refused (Compose; the chart raises it from `device-crl-check`)"
-handling = "`docker logs industryflow-device-crl-refresh` names it; expiry watch (ADR-0007 dec 10)"
-follows = "ADR-0007 dec 8"
-
-[[alert]]
-name = "IndustryFlowDeviceCertExpiring"
-fires_when = "No `check-certs` has passed for 13h, or none ever has: a device's renewal is owed (Compose; the chart raises it from `device-cert-check`)"
-handling = "`docker logs industryflow-device-crl-refresh` names the device; renew it (ADR-0007 dec 10)"
-follows = "ADR-0007 dec 10"
-
-[[alert]]
-name = "IndustryFlowCapabilityEventsDropped"
-fires_when = "The writer acknowledged a capability-use event it could not record (unreadable, or refused by the database)"
-handling = "The API gateway's logs (`capability audit`) name each stream id; capability-use record (ADR-0042 dec 1-3, 5)"
-follows = "ADR-0042 dec 4"
-
-[[alert]]
-name = "IndustryFlowStatefulFeaturesNeutralized"
-fires_when = "`ml-service-api` served stateful feature slots neutral in the last 15m because the stateful-feature kill-switch is off"
-handling = "Expected while an operator holds the switch off for an overloaded database; turn it back on when the database recovers: `PUT /api/platform/switches/stateful_features_enabled` with `{\"value\": true}`; who flipped it: `GET /api/platform/switches/stateful_features_enabled/changes`"
-follows = "ADR-0024 dec 5"
-
-[[alert]]
-name = "IndustryFlowStatefulFeaturesUnavailable"
-fires_when = "`ml-service-api` has served stateful feature slots neutral for 15m because their aggregate could not be read or had no closed window"
-handling = "With a database alert or baseline read timeouts in `docker compose logs ml-service-api`, the store is out or overloaded: turn the kill-switch off (ADR-0024 dec 2); with neither, a sensor has no closed window: check `spark-aggregations` is running"
-follows = "ADR-0044 dec 3"
-
-[[alert]]
-name = "IndustryFlowTenantQuotaRefusals"
-fires_when = "Demands have been refused at one tenant quota cap (`readings_per_second`, `notebook_environments`, `sql_sessions`, `sql_statement_seconds`, `sql_idle_transaction_seconds`, `stored_database_gib`, `stored_object_gib`) for 15m"
-handling = "`GET /api/platform/quotas/refusals` (superuser) names the tenants; raise one with `PUT /api/platform/quotas/tenants/{company_id}/{cap}`, or the default `TENANT_QUOTA_<CAP>` if every tenant is held"
-follows = "ADR-0049 dec 5"
-
-[[alert]]
-name = "IndustryFlowIngestPastCapacity"
-fires_when = "The ingest path has refused device readings at its bound of readings in flight for 10m: the tenants' caps together, or the deployment's evaluation, admit more than it carries"
-handling = "`ingestion_refused_past_capacity_total`; compare the tenants' readings caps with `INGEST_CAPACITY_READINGS_PER_SECOND` (`GET /api/platform/quotas`); run `scripts/host-memory.py` again if the host or the fleet changed (`FLEET_READING_INTERVAL_SECONDS`)"
-follows = "ADR-0052 dec 4"
-
-[[alert]]
-name = "IndustryFlowTenantQuotaCountUnavailable"
-fires_when = "`ingestion-service` admitted readings, or `notebook-sql-proxy` SQL sessions, without their tenant's cap because it could not reach the quota store"
-handling = "`docker compose ps quota-redis`; `docker compose logs quota-redis`; no reading is lost meanwhile, only the cap is waived; the SQL session total still holds per proxy replica"
-follows = "ADR-0049 dec 8"
-
-[[alert]]
-name = "IndustryFlowTenantStorageUnmeasured"
-fires_when = "Tenants have had no storage measurement newer than `TENANT_USAGE_STALE_SECONDS` for 30m, so no stored-data cap holds for them"
-handling = "`docker compose --profile tenant-usage run --rm tenant-usage` and read its log (host schedule: hourly); on Kubernetes the `tenant-usage` CronJob's last Job; `GET /api/platform/quotas/tenants/{company_id}` shows each store's `measured_at`"
-follows = "ADR-0049 dec 8"
-
-[[alert]]
-name = "IndustryFlowTenantQuotaOvercommitted"
-fires_when = "The tenants' overrides of a cap have exceeded the capacity the host derives for it for 15m, as after its memory, swap or processors shrank"
-handling = "`GET /api/platform/quotas` (superuser) shows the capacities and every override; lower overrides with `PUT /api/platform/quotas/tenants/{company_id}/{cap}` until they fit; no tenant is stopped meanwhile"
-follows = "ADR-0049 dec 14"
-
-[[alert]]
-name = "IndustryFlowNotebookSqlSessionsFull"
-fires_when = "`notebook-sql-proxy` has refused SQL sessions for 15m because every tenant's together held its replica's part of `NOTEBOOK_SQL_SESSIONS_TOTAL`"
-handling = "`GET /api/platform/quotas/refusals` (superuser) shows which tenants hold sessions at their cap; lower a tenant's `sql_sessions`, or raise `NOTEBOOK_SQL_SESSIONS_TOTAL` and `max_connections` in `postgresql.conf` by as much"
-follows = "ADR-0049 dec 10"
-
-[[symptom]]
-symptom = "Client p95 in seconds and achieved rate below the offered rate; server `/ingest` p95 low"
-cause = "A generator process sends behind its schedule and counts its own queue as latency; its summary says valid: false"
-fix = "More `loadgen.py` processes at a lower --rate each, until the run is valid"
-follows = "ADR-0051 dec 1"
-
-[[symptom]]
-symptom = "Timeouts in bursts; Docker host CPU drops at the same time"
-cause = "Load machine's network dropped out (Wi-Fi)"
-fix = "Wired network"
-follows = "ADR-0009 dec 6"
-
-[[symptom]]
-symptom = "Edge latency rises with no server-side change"
-cause = "`docker stats` polling on the Docker host starves the ingest edge"
-fix = "Sample with `sample_host.sh` only"
-follows = "ADR-0009 dec 6"
-
-[[symptom]]
-symptom = "A container missing from `analyze.py` output"
-cause = "Started after the sampler"
-fix = "Restart the sampler after the stack is up"
-follows = "ADR-0009 dec 6"
-
-[[symptom]]
-symptom = "`box-e2e: could not remove <email>`"
-cause = "The cleanup could not reach the database"
-fix = "`$RUN api-gateway python /scripts/manage_users.py delete --email <email> --yes` (ADR-0004)"
-follows = "ADR-0026 dec 10"
-
-[[symptom]]
-symptom = "Device journey times out"
-cause = "Spark streaming not running"
-fix = "`docker compose up -d spark-streaming`"
-follows = "ADR-0026 dec 10"
-
-[[symptom]]
-symptom = "`box-deploy: \u2026 GB free after pruning \u2026 refusing`"
-cause = "Docker's disk is full beyond build cache"
-fix = "Free space (old images, volumes of removed services), or deploy with a lower `BOX_MIN_FREE_GB` knowingly"
-follows = "ADR-0026 dec 8"
-
-[[symptom]]
-symptom = "Release fails at `The commit is box-validated`"
-cause = "No `box-e2e` success on that commit (ADR-0026 dec 9)"
-fix = "`scripts/box-validate.sh` after deploying it"
-follows = "ADR-0026 dec 9"
+# The symptom rows of the platform's own failures the infrastructure agent reads (ADR-0046 dec 9), matched to
+# an alert by shared words. An alert's next step is its rule's `next_step` annotation, not a row here.
 
 [[symptom]]
 symptom = "Every device refused"
 cause = "A CRL expired"
 fix = "`device-ca.sh crl` (and `root-crl` if the root CRL expired); on Kubernetes republish the Secret"
-follows = "ADR-0007 dec 8"
 
 [[symptom]]
 symptom = "`device-ca.sh check` warns on the root CRL far ahead of the yearly ceremony"
 cause = "Root CRL signed with a shorter validity than `ROOT_CRL_DAYS`"
 fix = "`scripts/device-ca.sh root-crl`, then `docker compose up -d device-crl-refresh ingestion-edge`"
-follows = "ADR-0007 dec 8"
 
 [[symptom]]
 symptom = "`device-crl-refresh` unhealthy, CRLs fresh"
 cause = "A CA certificate is inside its warning window"
 fix = "The root ceremony, named in the log"
-follows = "ADR-0007 dec 10"
-
-[[symptom]]
-symptom = "`IndustryFlowDeviceCertExpiring` firing"
-cause = "A device's newest unrevoked certificate is inside `CERT_WARN_DAYS`"
-fix = "Renew the device named in the log (`issue` with its CSR)"
-follows = "ADR-0007 dec 10"
 
 [[symptom]]
 symptom = "`check-certs` fails: register names CRL X, published CRL is Y"
 cause = "The CRL and the register were published separately"
 fix = "Publish `ca.crl`, `issued.tsv` and `issued.tsv.sig` together"
-follows = "ADR-0007 dec 9"
 
 [[symptom]]
 symptom = "`device-crl-refresh` exits: device CA not initialized"
 cause = "No `deploy/device-ca/intermediate`"
 fix = "`scripts/device-ca.sh init`"
-follows = "ADR-0007 dec 1"
 
 [[symptom]]
 symptom = "A deletion waits on `device_certificates`"
 cause = "The tenant's devices are not revoked, or the CRL and register were not republished since the request"
 fix = "`scripts/device-ca.sh revoke-tenant <company-uuid>`; on Kubernetes republish the Secret"
-follows = "ADR-0007 dec 9"
 
 [[symptom]]
 symptom = "`tenant-delete` fails: `No such file` for `issued.tsv`"
 cause = "CA files from before the register"
 fix = "`scripts/device-ca.sh crl`; on Kubernetes republish the Secret"
-follows = "ADR-0007 dec 9"
 
 [[symptom]]
 symptom = "Edit to `prometheus.yml` not applied"
 cause = "The single-file bind mount keeps the old inode when an editor replaces the file"
 fix = "`docker exec industryflow-prometheus promtool check config /etc/prometheus/prometheus.yml`; `docker compose restart prometheus`"
-follows = "ADR-0016 dec 4"
 
 [[symptom]]
 symptom = "`redis_up` is `0`"
 cause = "Redis down (`docker exec industryflow-redis redis-cli ping`)"
 fix = "Start `redis`, then the exporter"
-follows = "ADR-0016 dec 2"
 
 [[symptom]]
 symptom = "`pg_up` is `0`"
 cause = "`metrics_user` has no password, or the CA mount for `verify-full` is missing (`docker logs industryflow-postgres-exporter`)"
 fix = "Set the password as `12-metrics-role.sql` describes; check the CA mount"
-follows = "ADR-0016 dec 3"
 
 [[symptom]]
 symptom = "Dashboards missing"
 cause = "Dashboard files are bind-mounted one by one in `docker-compose.yml`; a new JSON file has no mount"
 fix = "Add its mount, then `docker compose up -d grafana`"
-follows = "ADR-0016 dec 1"
 
 [[symptom]]
 symptom = "No logs in Loki"
 cause = "Container neither named `industryflow-*` nor on `industryflow-network`, `industryflow-notebook-kernels` or `industryflow-ops-agent`, or promtail down (`docker logs industryflow-promtail`)"
 fix = "Give the service a `container_name` `industryflow-<service>`; `curl -s localhost:3100/ready`"
-follows = "ADR-0016 dec 4"
 
 [[symptom]]
 symptom = "LogQL parse error"
 cause = "Unquoted label value or range without a unit"
 fix = "`{job=\"docker\"}`, `[5m]`"
-follows = "ADR-0016 dec 4"
 
 [[symptom]]
 symptom = "Incident note reads \"The model could not write this note\""
 cause = "The model key is missing or wrong, the endpoint is unreachable, or the model declined; the note's `error` field names it"
 fix = "Set `ANTHROPIC_API_KEY` or `OPS_AGENT_MODEL_BASE_URL` / `OPS_AGENT_MODEL_API_KEY`; `docker compose logs ops-agent`"
-follows = "ADR-0046 dec 7"
 
 [[symptom]]
 symptom = "No incident note for a firing alert"
 cause = "The webhook is missing from `ALERTMANAGER_CONFIG`, its secret differs (`401` in `docker compose logs alertmanager`), or the `ops-agent` profile is not up"
-fix = "Add the receiver to `ALERTMANAGER_CONFIG` (ADR-0046 dec 1); `docker compose --profile ops-agent up -d ops-agent`"
-follows = "ADR-0046 dec 1"
+fix = "Add the receiver to `ALERTMANAGER_CONFIG`; `docker compose --profile ops-agent up -d ops-agent`"

@@ -41,6 +41,7 @@ spec:
           annotations:
             summary: "Device CRL or CA certificate is close to expiry"
             description: "The device-crl-check job log names it. Refresh the CRL in the {{ .Values.ingress.mtls.caSecret }} Secret, or replace the CA certificate (ADR-0007 dec 8, 10). Once either expires, every device is refused at ingestion."
+            next_step: 'The device-crl-check job log names the CRL or certificate: `scripts/device-ca.sh crl` (and `root-crl` for the root CRL), or the root ceremony for a CA certificate; then republish the {{ .Values.ingress.mtls.caSecret }} Secret'
         {{- end }}
         {{- if $cert }}
         # ADR-0007 dec 10: a device whose newest unrevoked certificate nears expiry owes a renewal.
@@ -52,6 +53,7 @@ spec:
           annotations:
             summary: "A device certificate is close to expiry"
             description: "The device-cert-check job log names the device. Renew it (ADR-0007 dec 5) and republish the CRL and register to the {{ .Values.ingress.mtls.caSecret }} Secret; an expired certificate is refused at ingestion."
+            next_step: 'The device-cert-check job log names the device; renew it (`scripts/device-ca.sh issue` with its CSR) and republish the CRL and register to the {{ .Values.ingress.mtls.caSecret }} Secret'
         {{- end }}
         {{- if $backup }}
         # ADR-0032: a backup that has stopped completing is found at the restore that needed it. Keyed
@@ -63,6 +65,7 @@ spec:
           annotations:
             summary: "No backup has completed recently"
             description: "The db-backup CronJob has not succeeded recently, or never has; its job log names the failing step (ADR-0032)."
+            next_step: 'The db-backup CronJob''s last Job log names the failing step; start one by hand with `kubectl create job --from=cronjob/<release>-db-backup`'
         {{- end }}
         {{- if $rehearsal }}
         # ADR-0032 dec 6: an unexercised backup counts toward no recovery objective.
@@ -73,6 +76,7 @@ spec:
           annotations:
             summary: "No restore rehearsal has passed recently"
             description: "The restore-rehearsal CronJob has not passed recently, or never has; its backups count toward no recovery objective until one does. Its job log names the database or object that differed (ADR-0032 dec 6)."
+            next_step: 'The restore-rehearsal CronJob''s last Job log names the database or object that differed; run it again after fixing the backup'
         {{- end }}
     {{- end }}
 {{- end }}

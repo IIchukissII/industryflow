@@ -2,12 +2,12 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""The runbook rows the agent reads, its own data (ADR-0046 dec 9): `runbook.toml` beside this module.
+"""The symptom rows the agent reads, its own data (ADR-0046 dec 9): `runbook.toml` beside this module.
 
-Two kinds. An alert row exists for every platform rule and is looked up by the alert's exact name. A
-symptom row (symptom, cause, fix) is matched to an alert by shared words, deterministically, and only when
-at least two words are shared: a single shared word is noise, and no row is better than a wrong one. The
-rows are already structured, so no similarity store is needed (ADR-0046 Alternatives, dec 9).
+A row (symptom, cause, fix) of the platform's own failures is matched to an alert by shared words,
+deterministically, and only when at least two words are shared: a single shared word is noise, and no
+row is better than a wrong one. An alert's next step is not here: its rule holds it, and the agent reads it
+from the alert it is sent.
 """
 
 from __future__ import annotations
@@ -32,30 +32,12 @@ class Row:
     symptom: str
     cause: str
     fix: str
-    follows: str
-
-
-@dataclass(frozen=True)
-class AlertRow:
-    alert: str
-    fires_when: str
-    handling: str
-    follows: str
-
-
-def _read(path: Path) -> dict:
-    return tomllib.loads(path.read_text(encoding="utf-8"))
-
-
-def load_alerts(path: Path) -> dict[str, AlertRow]:
-    """The alert rows by alert name."""
-    return {a["name"]: AlertRow(a["name"], a["fires_when"], a["handling"], a["follows"])
-            for a in _read(path).get("alert", [])}
 
 
 def load(path: Path) -> list[Row]:
-    """Every symptom row, in the file's order. Each names the decision it follows (`follows`)."""
-    return [Row(r["symptom"], r["cause"], r["fix"], r["follows"]) for r in _read(path).get("symptom", [])]
+    """Every symptom row, in the file's order."""
+    data = tomllib.loads(path.read_text(encoding="utf-8"))
+    return [Row(r["symptom"], r["cause"], r["fix"]) for r in data.get("symptom", [])]
 
 
 def _words(text: str) -> set[str]:

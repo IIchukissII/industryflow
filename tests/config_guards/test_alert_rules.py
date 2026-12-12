@@ -7,7 +7,8 @@
 Each list here fails silently when it misses one entry: a rule selector without the platform label
 fires for another stack's series in a shared Prometheus, a scrape target without the label is never
 seen by any rule, a chart that renders its own copy of the rules drifts from the file Compose loads,
-and a CI gate that names its jobs by hand passes a job it forgot.
+a CI gate that names its jobs by hand passes a job it forgot, and a rule without its next step leaves the
+infrastructure agent's note without one.
 """
 
 from __future__ import annotations
@@ -95,6 +96,24 @@ def test_the_chart_renders_the_same_platform_rules(toggle):
     unlabelled = [d["metadata"]["name"] for d in monitors for e in d["spec"]["endpoints"]
                   if {"targetLabel": "platform", "replacement": "industryflow"} not in e.get("relabelings", [])]
     assert not unlabelled, f"ServiceMonitors no platform rule can see: {unlabelled}"
+
+
+EVERY_RULE = ["--set", "observability.prometheusRules.enabled=true", "--set", "ingress.enabled=true",
+              "--set", "ingress.mtls.enabled=true", "--set", "ingress.mtls.crlCheck.enabled=true",
+              "--set", "ingress.mtls.certCheck.enabled=true", "--set", "backup.enabled=true",
+              "--set", "backup.rehearsal.enabled=true"]
+
+
+def test_every_rule_holds_its_next_step():
+    """The agent reads an alert's next step from the alert it is sent, and nowhere else (ADR-0046 dec 9):
+    a rule without the annotation is an alert whose note has no next step. The chart's own rules too."""
+    rule = next(d for d in helm_template(*EVERY_RULE) if d["kind"] == "PrometheusRule")
+    chart = [r for g in rule["spec"]["groups"] for r in g["rules"]]
+    assert {"IndustryFlowDeviceCrlStale", "IndustryFlowRestoreRehearsalStale"} <= {r["alert"] for r in chart}, \
+        "the chart's own rules were not rendered"
+    missing = sorted({r["alert"] for r in [*_rules(), *chart]
+                      if not str(r.get("annotations", {}).get("next_step", "")).strip()})
+    assert not missing, f"rules with no next_step annotation: {missing}"
 
 
 def test_every_ci_gate_checks_every_job_it_needs():
