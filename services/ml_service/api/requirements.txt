@@ -24,7 +24,7 @@ python-jose[cryptography]==3.5.0
 python-multipart==0.0.34
 
 # MLflow integration
-mlflow==3.18.0
+mlflow==3.18.1
 boto3==1.44.17
 
 # ML libraries for inference.
