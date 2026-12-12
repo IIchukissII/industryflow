@@ -36,8 +36,11 @@ REVISIONS_METRIC = "industryflow_build_info"
 def revisions_query(step_seconds: int) -> str:
     """Every point covers its whole step, so a revision that ran for less than one step still shows."""
     return f"max by (component, revision) (last_over_time({REVISIONS_METRIC}[{step_seconds}s]))"
-NEXT_STEP_SOURCE = "alert rule's next step (reference)"
+
+
 REVISION_CHARS = 12  # a full commit id reads as credential-shaped to the redactor; 12 still names it
+# The next step the alert's rule holds (ADR-0046 dec 9), placed with the runbook reference.
+NEXT_STEP_SOURCE = "alert rule's next step (reference)"
 
 SYSTEM = """You write incident notes for the operators of an industrial data platform.
 You are given one platform alert, the items the agent OBSERVED about it (metrics, the revisions the

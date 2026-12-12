@@ -21,7 +21,7 @@ groups:
           summary: "Scrape target down"
           description: "{{ $labels.job }}/{{ $labels.instance }} has been unreachable for 5m."
           services: "{{ $labels.instance }}"
-          next_step: 'The target''s state (`docker compose ps`, or its pod) and its logs'
+          next_step: 'The target''s state (its container or pod) and its logs'
       - alert: IndustryFlowPostgresDown
         expr: pg_up{platform="industryflow"} == 0
         for: 5m
@@ -31,7 +31,7 @@ groups:
           summary: "TimescaleDB exporter reports the database down"
           description: "pg_up == 0 (postgres-exporter cannot reach TimescaleDB)."
           services: "timescaledb, postgres-exporter"
-          next_step: '`docker compose logs timescaledb`, then `docker logs industryflow-postgres-exporter`'
+          next_step: 'Logs of `timescaledb`, then of `postgres-exporter`'
       - alert: IndustryFlowRedisDown
         expr: redis_up{platform="industryflow"} == 0
         for: 5m
@@ -41,7 +41,7 @@ groups:
           summary: "Redis is down"
           description: "redis_up == 0 (redis-exporter cannot reach Redis)."
           services: "redis, redis-exporter"
-          next_step: '`docker compose logs redis`; `docker exec industryflow-redis redis-cli ping`'
+          next_step: 'Logs of `redis`; `redis-cli ping` inside it'
       - alert: IndustryFlowRedisMemoryHigh
         # The capability store never evicts (ADR-0015 dec 8): at its limit it refuses mints, sign-ins and
         # cache writes, so it is watched before it gets there.
@@ -67,7 +67,7 @@ groups:
           summary: "The capability store was rebuilt"
           description: "The API gateway found the capability store without its rebuild record and rebuilt it: every suspension re-derived, every user signed out, every notebook server's handles gone."
           services: "redis, api-gateway"
-          next_step: 'Expected after a fresh install or the first start of a release that keeps the rebuild record; otherwise the store was lost: `docker compose logs redis`, then the rebuild paths in Backup and disaster recovery'
+          next_step: 'Expected after a fresh install or the first start of a release that keeps the rebuild record; otherwise the store was lost and every user signs in again: logs of `redis` for why'
       - alert: IndustryFlowKafkaConsumerLag
         expr: kafka_consumergroup_lag{platform="industryflow"} > 1000
         for: 10m
@@ -77,7 +77,7 @@ groups:
           summary: "Kafka consumer lag is high"
           description: "Consumer group {{ $labels.consumergroup }} lag on {{ $labels.topic }} exceeds 1000."
           services: "kafka, spark-streaming, spark-aggregations, alert-service-detector"
-          next_step: 'The lagging consumer''s logs; `docker compose ps` for it'
+          next_step: 'The lagging consumer''s state and logs'
       # ADR-0005: an unprocessable reading is dead-lettered, never dropped; a dead letter nobody looks
       # at is a drop with extra steps. A dead-letter topic's offset counts its letters. A topic is
       # created by its first letter, so its series starts above zero, which increase() cannot see:
@@ -100,7 +100,7 @@ groups:
           summary: "The tenant-status stream has stalled"
           description: "Partition {{ $labels.partition }} of tenant-status has carried no status for 5m. Ingestion has forgotten every suspension and lets those devices through; the writers still refuse them: ADR-0033 dec 3."
           services: "alert-service-detector, kafka"
-          next_step: '`docker compose logs alert-service-detector` (`tenant-status publish failed`); `docker compose ps kafka`'
+          next_step: 'Logs of `alert-service-detector` (`tenant-status publish failed`); the state of `kafka`'
       - alert: IndustryFlowCapabilityAuditBacklog
         # The capability-use record's writer is behind (ADR-0042 dec 7): events not yet written are
         # lost if the capability store is. Every gateway replica reports the one consumer group.
@@ -141,7 +141,7 @@ groups:
           summary: "Readings were dead-lettered"
           description: "Letters reached {{ $labels.topic }} in the last 15m. They raised no alert and were not written: ADR-0005."
           services: "spark-streaming, alert-service-detector"
-          next_step: '`scripts/dead-letters.sh` lists the letters by reason; triage in Dead-letter handling'
+          next_step: '`scripts/dead-letters.sh topics`, then `show <topic>`, run inside the Kafka container, list the letters with their reason'
       - alert: IndustryFlowStatefulFeaturesNeutralized
         # The stateful-feature kill-switch is off: every stateful slot is served neutral and every score
         # using one is degraded (ADR-0024 dec 3, 5). Deliberate, but never silent while it lasts.
@@ -165,7 +165,7 @@ groups:
           summary: "Stateful feature aggregates are unavailable"
           description: "Stateful feature slots have been served neutral for 15m because their aggregate was unavailable; scores using them are degraded (ADR-0044 dec 3)."
           services: "ml-service-api, timescaledb, spark-aggregations"
-          next_step: 'With a database alert or baseline read timeouts in `docker compose logs ml-service-api`, the store is out or overloaded: turn the stateful-feature switch off; with neither, a sensor has no closed window: check `spark-aggregations` runs'
+          next_step: 'With a database alert or baseline read timeouts in the logs of `ml-service-api`, the store is out or overloaded: turn the stateful-feature switch off; with neither, a sensor has no closed window: check `spark-aggregations` runs'
       - alert: IndustryFlowTenantQuotaRefusals
         # A tenant held at a quota cap is a sizing question for the operator (ADR-0049 dec 5). Per cap,
         # never per tenant (ADR-0016 dec 5): which tenants, a superuser reads from the platform API.
@@ -207,7 +207,7 @@ groups:
           summary: "Tenant quotas are not enforced: the shared count is unreachable"
           description: "Demands were admitted without their {{ $labels.cap }} cap in the last 5m because the shared count could not be read; no cap holds until it can (ADR-0049 dec 8)."
           services: "ingestion-service, notebook-sql-proxy, quota-redis"
-          next_step: '`docker compose ps quota-redis`; `docker compose logs quota-redis`; no reading is lost meanwhile, only the cap is waived'
+          next_step: 'State and logs of `quota-redis`; no reading is lost meanwhile, only the cap is waived'
       - alert: IndustryFlowTenantStorageUnmeasured
         # A tenant whose stored data has no fresh measurement in a store has no stored-data cap holding
         # for it (ADR-0049 dec 8, 11): the measurement job failed or stopped. Every gateway worker reports

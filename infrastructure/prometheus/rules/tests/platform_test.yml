@@ -32,7 +32,7 @@ tests:
               summary: "Readings were dead-lettered"
               description: "Letters reached sensor-data-raw.measurements.dlq in the last 15m. They raised no alert and were not written: ADR-0005."
               services: "spark-streaming, alert-service-detector"
-              next_step: '`scripts/dead-letters.sh` lists the letters by reason; triage in Dead-letter handling'
+              next_step: '`scripts/dead-letters.sh topics`, then `show <topic>`, run inside the Kafka container, list the letters with their reason'
       # The window has passed with no new letter: it clears.
       - eval_time: 39m
         alertname: IndustryFlowDeadLetteredReadings
@@ -56,7 +56,7 @@ tests:
               summary: "Readings were dead-lettered"
               description: "Letters reached sensor-data-raw.dlq in the last 15m. They raised no alert and were not written: ADR-0005."
               services: "spark-streaming, alert-service-detector"
-              next_step: '`scripts/dead-letters.sh` lists the letters by reason; triage in Dead-letter handling'
+              next_step: '`scripts/dead-letters.sh topics`, then `show <topic>`, run inside the Kafka container, list the letters with their reason'
       - eval_time: 45m
         alertname: IndustryFlowDeadLetteredReadings
         exp_alerts: []
@@ -80,7 +80,7 @@ tests:
               summary: "Scrape target down"
               description: "api-gateway/api-gateway:8000 has been unreachable for 5m."
               services: "api-gateway:8000"
-              next_step: 'The target''s state (`docker compose ps`, or its pod) and its logs'
+              next_step: 'The target''s state (its container or pod) and its logs'
 
   # A Prometheus that has just started finds old letters on an existing topic: nothing new, no alert.
   - interval: 1m
@@ -149,7 +149,7 @@ tests:
               summary: "The capability store was rebuilt"
               description: "The API gateway found the capability store without its rebuild record and rebuilt it: every suspension re-derived, every user signed out, every notebook server's handles gone."
               services: "redis, api-gateway"
-              next_step: 'Expected after a fresh install or the first start of a release that keeps the rebuild record; otherwise the store was lost: `docker compose logs redis`, then the rebuild paths in Backup and disaster recovery'
+              next_step: 'Expected after a fresh install or the first start of a release that keeps the rebuild record; otherwise the store was lost and every user signs in again: logs of `redis` for why'
       - eval_time: 30m
         alertname: IndustryFlowCapabilityStoreRebuilt
         exp_alerts: []
@@ -236,7 +236,7 @@ tests:
               summary: "The tenant-status stream has stalled"
               description: "Partition 0 of tenant-status has carried no status for 5m. Ingestion has forgotten every suspension and lets those devices through; the writers still refuse them: ADR-0033 dec 3."
               services: "alert-service-detector, kafka"
-              next_step: '`docker compose logs alert-service-detector` (`tenant-status publish failed`); `docker compose ps kafka`'
+              next_step: 'Logs of `alert-service-detector` (`tenant-status publish failed`); the state of `kafka`'
       - eval_time: 50m
         alertname: IndustryFlowTenantStatusStalled
         exp_alerts: []
@@ -298,7 +298,7 @@ tests:
               summary: "Stateful feature aggregates are unavailable"
               description: "Stateful feature slots have been served neutral for 15m because their aggregate was unavailable; scores using them are degraded (ADR-0044 dec 3)."
               services: "ml-service-api, timescaledb, spark-aggregations"
-              next_step: 'With a database alert or baseline read timeouts in `docker compose logs ml-service-api`, the store is out or overloaded: turn the stateful-feature switch off; with neither, a sensor has no closed window: check `spark-aggregations` runs'
+              next_step: 'With a database alert or baseline read timeouts in the logs of `ml-service-api`, the store is out or overloaded: turn the stateful-feature switch off; with neither, a sensor has no closed window: check `spark-aggregations` runs'
 
   # Quota refusals fire per cap only when sustained: a 5m burst does not, refusals past 15m do.
   - interval: 1m
@@ -370,7 +370,7 @@ tests:
               summary: "Tenant quotas are not enforced: the shared count is unreachable"
               description: "Demands were admitted without their readings_per_second cap in the last 5m because the shared count could not be read; no cap holds until it can (ADR-0049 dec 8)."
               services: "ingestion-service, notebook-sql-proxy, quota-redis"
-              next_step: '`docker compose ps quota-redis`; `docker compose logs quota-redis`; no reading is lost meanwhile, only the cap is waived'
+              next_step: 'State and logs of `quota-redis`; no reading is lost meanwhile, only the cap is waived'
       - eval_time: 30m
         alertname: IndustryFlowTenantQuotaCountUnavailable
         exp_alerts: []
@@ -397,7 +397,7 @@ tests:
               summary: "Tenant quotas are not enforced: the shared count is unreachable"
               description: "Demands were admitted without their sql_sessions cap in the last 5m because the shared count could not be read; no cap holds until it can (ADR-0049 dec 8)."
               services: "ingestion-service, notebook-sql-proxy, quota-redis"
-              next_step: '`docker compose ps quota-redis`; `docker compose logs quota-redis`; no reading is lost meanwhile, only the cap is waived'
+              next_step: 'State and logs of `quota-redis`; no reading is lost meanwhile, only the cap is waived'
       - eval_time: 36m
         alertname: IndustryFlowTenantQuotaCountUnavailable
         exp_alerts: []

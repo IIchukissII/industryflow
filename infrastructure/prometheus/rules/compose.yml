@@ -30,7 +30,7 @@ groups:
           summary: "No database backup has ever completed"
           description: "No database backup has completed on this deployment. Run db-backup and schedule it: ADR-0032 dec 1."
           services: "db-backup, timescaledb, minio"
-          next_step: 'Run `db-backup` and schedule it, as Backup and disaster recovery describes'
+          next_step: '`docker compose --profile backup run --rm db-backup`, then schedule it on the host'
       # ADR-0032 dec 6: an unexercised backup counts toward no recovery objective. Weekly.
       - alert: IndustryFlowRestoreRehearsalStale
         expr: time() - max by (backup) (industryflow_restore_rehearsal_last_success_timestamp_seconds{platform="industryflow"}) > 9 * 86400
@@ -40,7 +40,7 @@ groups:
           summary: "No restore rehearsal has passed recently"
           description: "No {{ $labels.backup }} restore rehearsal has passed in the last nine days; its backups count toward no recovery objective until one does. Its output names the table or object that differed: ADR-0032."
           services: "restore-rehearsal, notebook-rehearsal, timescaledb, minio"
-          next_step: 'The rehearsal''s output names the table or object that differed; run it again after fixing the backup'
+          next_step: 'The rehearsal''s output names the table or object that differed; fix the backup, then `docker compose --profile backup run --rm restore-rehearsal` (or `notebook-rehearsal`)'
       - alert: IndustryFlowRestoreRehearsalNeverPassed
         expr: absent(industryflow_restore_rehearsal_last_success_timestamp_seconds{platform="industryflow", backup="databases"})
         for: 7d
@@ -50,7 +50,7 @@ groups:
           summary: "No restore rehearsal has ever passed"
           description: "No database restore rehearsal has passed on this deployment, so its backups count toward no recovery objective. Run restore-rehearsal and schedule it: ADR-0032 dec 6."
           services: "restore-rehearsal, timescaledb, minio"
-          next_step: 'Run `restore-rehearsal` and schedule it, as Backup and disaster recovery describes'
+          next_step: '`docker compose --profile backup run --rm restore-rehearsal`, then schedule it on the host'
       # ADR-0007 dec 8, 10: an expiring device CRL or CA certificate makes the edge refuse every device.
       # device-crl-refresh records each passing `check`; two missed six-hourly checks raise it, as the
       # chart's rule does from its CronJob. Keyed on the last success, so it clears on the next pass.
