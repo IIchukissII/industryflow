@@ -5,11 +5,11 @@
 # fastapi moves together with prometheus-fastapi-instrumentator (below): fastapi >= 0.138
 # wraps included routers in _IncludedRouter objects with no .path, which instrumentator
 # 6.x could not introspect (every request, including /health, 500'd). Bump them as a pair.
-fastapi==0.165.0
+fastapi==0.166.0
 # fastapi's telemetry calls opentelemetry's get_logger with the 1.45 signature; 1.46 changed it and
 # every request 500s. Bump with fastapi.
-opentelemetry-api==1.45.3
-uvicorn[standard]==0.55.0
+opentelemetry-api==1.46.1
+uvicorn[standard]==0.56.0
 pydantic==2.14.4
 
 aiokafka==0.15.0
@@ -17,7 +17,7 @@ aiokafka==0.15.0
 python-snappy==0.7.3
 
 # X.509 parsing of the verified device certificate forwarded by the mTLS edge (ADR-0002)
-cryptography==51.0.0
+cryptography==51.0.1
 
 # Prometheus /metrics (request rate/latency/in-flight) — item 7 observability
 prometheus-fastapi-instrumentator==8.1.0
