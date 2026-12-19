@@ -7,13 +7,13 @@
 # (minio:9000) resolves.
 pytest==9.2.0
 requests==2.34.2
-redis==8.2.0
+redis==8.2.1
 
 # The serving-load proof logs a real model the way a kernel does, so these match the kernel's pins
 # (clients/python/kernel/requirements.txt). They share the model-stack bot group with it.
 numpy==2.5.5
 pandas==2.3.3
 scipy==1.18.1
-scikit-learn==1.9.1
-mlflow-skinny==3.18.0
+scikit-learn==1.10.0
+mlflow-skinny==3.18.1
 skops==0.16.0
