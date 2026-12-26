@@ -5,7 +5,7 @@
 # The end-to-end suite's runner (ADR-0026 dec 8, 10): it drives the deployed stack through its public
 # edges and reaches the environment's internals (a suspension's age, the deletion job, the device CA)
 # through the host's Docker socket. Built and run by scripts/box-e2e.sh on the environment's host.
-FROM docker:29-cli@sha256:4e60c31615e83523afbb59773b25d055c0da9edcd5f80a4c6a6eebad49de1a25
+FROM docker:29-cli@sha256:cc8dfc3346c62e18fef4a763004e6a4a09edbe23c2796b5a531bc416fea27439
 
 RUN apk add --no-cache bash openssl python3 py3-pip
 COPY requirements.txt /tmp/e2e-requirements.txt
