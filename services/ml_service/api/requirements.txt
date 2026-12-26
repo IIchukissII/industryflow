@@ -24,7 +24,7 @@ python-jose[cryptography]==3.5.0
 python-multipart==0.0.34
 
 # MLflow integration
-mlflow==3.18.0
+mlflow==3.19.0
 boto3==1.44.17
 
 # ML libraries for inference.
@@ -35,14 +35,14 @@ boto3==1.44.17
 # the kernel's. `scripts/check_model_env_parity.py` fails the PR that moves one end alone — which is
 # how this gap opened: numpy went to 2 here while the kernel stayed on 1, and nothing was watching.
 numpy==2.5.5
-scikit-learn==1.9.1
+scikit-learn==1.10.0
 # xgboost 3.x is REQUIRED BY sklearn 1.9, not a courtesy bump — and 2.0.3 was ALREADY BROKEN here.
 # sklearn 1.9 removed `_estimator_type` (now `__sklearn_tags__`), which xgboost 2.x's sklearn wrapper
 # still reaches for, so `save_model()` — and with it the whole `mlflow.xgboost` flavor — raises
 # "`_estimator_type` undefined". It fits and predicts fine, which is exactly why this survived: the
 # break is on the save path and nothing in CI ever saved an xgboost model. ADR-0027's round-trip gate
 # found it. It must also stay >= the kernel's pin (models cross forward, never backwards).
-xgboost==3.4.1
+xgboost==3.5.0
 # PINNED, and pinned HERE, because it is a serialization format on the model artifact path. mlflow 3's
 # sklearn flavor writes `model.skops` by default — not a pickle — and mlflow only constrains it as
 # `skops<1`, so this floated: the kernel would write a skops file with one version and this image read
